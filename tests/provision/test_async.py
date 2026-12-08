@@ -2,20 +2,24 @@
 
 import asyncio
 import contextlib
+import typing
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
 from izumi.distage import (
+    DefinitionError,
     DistageError,
     Functoid,
     Injector,
     Lifecycle,
     ModuleDef,
     PlannerInput,
+    ProvisioningError,
+    ReleaseError,
     Roots,
 )
-from tests.provision.support import Journal, depending, s
+from tests.provision.support import Journal, World, depending, s
 
 
 class Connection:
@@ -296,3 +300,71 @@ def test_the_synchronous_producer_refuses_a_plan_that_needs_an_event_loop() -> N
         assert type(refused.value) is DistageError
     # refused before anything was acquired, and nothing was left to be awaited
     assert journal.text() == ""
+
+
+# ---- what the definition layer refuses when a provider runs ----
+
+
+def test_a_coroutine_from_a_provider_that_is_not_declared_async_fails_provisioning() -> None:
+    journal = Journal()
+
+    async def later() -> int:
+        raise AssertionError("the coroutine ran")
+
+    def hidden() -> int:
+        return typing.cast(int, later())
+
+    module = ModuleDef()
+    module.make(str).named("a").using().from_resource(
+        Lifecycle.make(lambda: "a", lambda value: journal.add(f"close {value}"))
+    )
+    module.make(int).using().functoid(Functoid.of(hidden).add_dependency(s("a")))
+    plan = Injector().plan(PlannerInput([module], Roots.target(int)))
+    assert not plan.is_async
+    for produce in (Injector().produce, lambda plan: asyncio.run(Injector().produce_async(plan))):
+        journal.reset()
+        with pytest.raises(ProvisioningError) as raised:
+            produce(plan)
+        # the coroutine is closed, not left to be collected unawaited
+        assert isinstance(raised.value.__cause__, DefinitionError)
+        assert "returned a coroutine, but it is not declared with `async def`" in str(raised.value)
+        assert journal.text() == "close a"
+
+
+def test_a_generator_that_does_not_yield_once_fails_where_it_is_wrong(world: World) -> None:
+    journal = Journal()
+
+    def silent() -> Iterator[str]:
+        journal.add("silent ran")
+        return
+        yield "never"
+
+    def twice() -> Iterator[str]:
+        yield "first"
+        journal.add("resumed")
+        yield "second"
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "a")
+    module.make(str).named("twice").using().from_resource(
+        after(Lifecycle.from_generator(twice), "a")
+    )
+    module.make(str).named("silent").using().from_resource(
+        after(Lifecycle.from_generator(silent), "twice")
+    )
+    injector = Injector()
+    # acquiring: a failure of provisioning, and what was acquired is released
+    plan = injector.plan(PlannerInput([module], Roots.target(s("silent"))))
+    with pytest.raises(ProvisioningError, match="did not yield") as unacquired:
+        world.produce(injector, plan)
+    assert unacquired.value.key == s("silent")
+    assert isinstance(unacquired.value.cleanup, ReleaseError)
+    assert journal.text() == "open a,silent ran,resumed,close a"
+    # releasing: a failure of closing, and the other releases run
+    journal.reset()
+    locator = world.produce(
+        injector, injector.plan(PlannerInput([module], Roots.target(s("twice"))))
+    )
+    with pytest.raises(ReleaseError, match="release of str@twice: DistageError: the generator"):
+        world.close(locator)
+    assert journal.text() == "open a,resumed,close a"

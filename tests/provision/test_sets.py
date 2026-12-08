@@ -142,10 +142,11 @@ def test_an_unhashable_member_is_an_error_that_names_the_set_and_the_element(wor
     assert isinstance(error.__cause__, TypeError)
     text = str(error)
     assert text.startswith("cannot make set[list[str]]@lists with tests.provision.test_sets.")
-    assert text.endswith(
+    # the text of the TypeError differs between the interpreters
+    assert (
         f"unhashable (provision/test_sets.py:{at}): its result cannot be a member of a set: "
-        "TypeError: unhashable type: 'list'"
-    )
+        "TypeError: "
+    ) in text and text.rstrip(")").endswith("unhashable type: 'list'")
     # what was acquired before is released
     assert journal.text() == "open a,close a"
 
@@ -157,10 +158,11 @@ def test_an_unhashable_value_as_a_member_is_the_same_error(world: World) -> None
     plan = Injector().plan(PlannerInput([module]))
     with pytest.raises(ProvisioningError) as raised:
         world.produce(Injector(), plan)
-    assert str(raised.value) == (
+    text = str(raised.value)
+    assert text.startswith(
         f"cannot make set[dict[str, int]] (provision/test_sets.py:{at}): "
-        "its result cannot be a member of a set: TypeError: unhashable type: 'dict'"
-    )
+        "its result cannot be a member of a set: TypeError: "
+    ) and text.rstrip(")").endswith("unhashable type: 'dict'")
 
 
 def test_equal_members_are_one_member_and_an_empty_set_is_a_set(world: World) -> None:

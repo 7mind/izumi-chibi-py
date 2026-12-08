@@ -32,9 +32,10 @@ SEED = 5
 MODELS = 800
 SHAPE = GenOptions(sets=True, mutators=True, max_keys=7, max_axes=2)
 # What the test must reach to keep its subject.
-PLANS_AT_LEAST = 300
-FAILURES_AT_LEAST = 2_000
+PLANS_AT_LEAST = 600
+FAILURES_AT_LEAST = 3_000
 PLANS_WITH_A_FAILING_RELEASE_AT_LEAST = 100
+PLANS_WITH_SEVERAL_FAILING_RELEASES_AT_LEAST = 30
 
 
 class Failing(enum.Enum):
@@ -62,14 +63,14 @@ class Rig:
         self.fail_at = -1
         self.failing = Failing.NOTHING
         self.failure: BaseException = InjectedFailure()
-        self.fail_release: str | None = None
-        self.release_failure = InjectedReleaseFailure()
+        self.fail_release: frozenset[str] = frozenset()
+        self.release_failures: dict[str, InjectedReleaseFailure] = {}
         self.events: list[str] = []
 
-    def start(self, fail_at: int, failing: Failing, fail_release: str | None) -> None:
+    def start(self, fail_at: int, failing: Failing, fail_release: frozenset[str]) -> None:
         self.ops, self.fail_at, self.failing, self.fail_release = 0, fail_at, failing, fail_release
         self.failure = Halt("injected") if failing is Failing.BY_INTERRUPT else InjectedFailure()
-        self.release_failure = InjectedReleaseFailure("injected")
+        self.release_failures = {}
         self.events = []
 
     def op(self, id: str) -> None:
@@ -82,8 +83,9 @@ class Rig:
 
     def release(self, id: str) -> None:
         self.events.append(f"rel {id}")
-        if id == self.fail_release:
-            raise self.release_failure
+        if id in self.fail_release:
+            self.release_failures[id] = InjectedReleaseFailure(f"injected into {id}")
+            raise self.release_failures[id]
 
 
 def holds_resource(id: str) -> bool:
@@ -203,7 +205,7 @@ def test_a_failure_at_every_operation_releases_exactly_what_was_acquired(world: 
     """
     generator = random.Random(SEED)
     injector = Injector()
-    plans = failures = with_failing_release = 0
+    plans = failures = with_failing_release = with_several_failing_releases = 0
     for number in range(MODELS):
         model = generate(generator, f"m{number}", SHAPE)
         rig = Rig()
@@ -220,7 +222,7 @@ def test_a_failure_at_every_operation_releases_exactly_what_was_acquired(world: 
             planned = operations_of(plan, built)
 
             # no failure: what the plan says is what is made, in its order
-            rig.start(-1, Failing.NOTHING, None)
+            rig.start(-1, Failing.NOTHING, frozenset())
             locator = world.produce(injector, plan)
             ran, released = split(rig.events)
             assert released == [], f"{where}: released before close: {rig.events}"
@@ -235,8 +237,12 @@ def test_a_failure_at_every_operation_releases_exactly_what_was_acquired(world: 
             assert locator.keys() == plan.keys(), where
             total = rig.ops
             held = resources_of(ran)
-            fail_release = generator.choice(held) if held else None
-            with_failing_release += fail_release is not None
+            # up to three of the releases fail
+            fail_release = frozenset(
+                generator.sample(held, min(len(held), 1 + generator.randrange(3)))
+            )
+            with_failing_release += bool(fail_release)
+            with_several_failing_releases += len(fail_release) > 1
             rig.fail_release = fail_release
             rig.events = []
             cleanup: ReleaseError | None = None
@@ -245,7 +251,7 @@ def test_a_failure_at_every_operation_releases_exactly_what_was_acquired(world: 
             except ReleaseError as failed:
                 cleanup = failed
             assert rig.events == [f"rel {id}" for id in reversed(held)], where
-            check_cleanup(cleanup, rig, fail_release is not None, built, where)
+            check_cleanup(cleanup, rig, list(reversed(held)), built, where)
 
             # a failure at every operation
             for fail_at in range(total):
@@ -266,35 +272,47 @@ def test_a_failure_at_every_operation_releases_exactly_what_was_acquired(world: 
                         assert failing is Failing.BY_INTERRUPT and halt is rig.failure, there
                         notes = getattr(halt, "__notes__", [])
                         assert len(notes) <= 1, there
-                        cleanup = rig_cleanup(notes, rig)
+                        cleanup = cleanup_of_note(notes, rig)
                     else:
                         raise AssertionError(f"{there}: a locator was produced")
                     acquired, released = split(rig.events)
                     assert acquired == ran[:fail_at], there
                     assert released == list(reversed(resources_of(acquired))), there
                     assert rig.ops == fail_at + 1, f"{there}: something ran after the failure"
-                    check_cleanup(cleanup, rig, fail_release in released, built, there)
+                    check_cleanup(cleanup, rig, released, built, there)
     assert plans >= PLANS_AT_LEAST and failures >= FAILURES_AT_LEAST, (plans, failures)
     assert with_failing_release >= PLANS_WITH_A_FAILING_RELEASE_AT_LEAST, with_failing_release
+    assert with_several_failing_releases >= PLANS_WITH_SEVERAL_FAILING_RELEASES_AT_LEAST, (
+        with_several_failing_releases
+    )
 
 
-def rig_cleanup(notes: list[str], rig: Rig) -> ReleaseError | None:
+def cleanup_of_note(notes: list[str], rig: Rig) -> ReleaseError | None:
     """What an interrupt says about the cleanup: its note stands for the `ReleaseError`."""
     if not notes:
         return None
-    assert notes[0].startswith("releasing what had been acquired also failed: release of str@")
-    return ReleaseError(notes[0], [rig.release_failure])
+    prefix = "releasing what had been acquired also failed: "
+    assert notes[0].startswith(prefix + "release of str@"), notes
+    return ReleaseError(notes[0].removeprefix(prefix), list(rig.release_failures.values()))
 
 
 def check_cleanup(
-    cleanup: ReleaseError | None, rig: Rig, expected: bool, built: RigModule, where: str
+    cleanup: ReleaseError | None, rig: Rig, released: list[str], built: RigModule, where: str
 ) -> None:
-    """A release that failed is reported, alone, with a note that names its key."""
-    if not expected:
+    """
+    Every release that failed is reported, in the order of the releases, each with a note that
+    names its key; nothing is reported when none failed.
+    """
+    failed = [id for id in released if id in rig.fail_release]
+    assert list(rig.release_failures) == failed, where
+    if not failed:
         assert cleanup is None, f"{where}: {cleanup!r}"
         return
-    assert cleanup is not None, f"{where}: the failure of a release was not reported"
-    assert cleanup.exceptions == (rig.release_failure,), where
-    owner = next(binding.key for binding, id in built.ids.items() if id == rig.fail_release)
-    assert rig.release_failure.__notes__ == [f"raised by the release of {owner}"], where
-    assert f"release of {owner}: InjectedReleaseFailure: injected" in str(cleanup), where
+    assert cleanup is not None, f"{where}: the failures of {failed} were not reported"
+    assert list(cleanup.exceptions) == [rig.release_failures[id] for id in failed], where
+    owners = {id: binding.key for binding, id in built.ids.items()}
+    for id in failed:
+        failure = rig.release_failures[id]
+        assert failure.__notes__ == [f"raised by the release of {owners[id]}"], where
+        text = f"release of {owners[id]}: InjectedReleaseFailure: injected into {id}"
+        assert text in str(cleanup), where

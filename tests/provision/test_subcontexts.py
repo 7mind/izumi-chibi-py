@@ -29,6 +29,7 @@ from izumi.distage import (
 )
 from tests.provision.support import (
     EMPTY,
+    AsyncWorld,
     Halt,
     Journal,
     Repo,
@@ -337,7 +338,8 @@ def test_a_run_is_a_context_manager_around_what_it_produces(world: World) -> Non
         with sub.provide(int, 7).produce() as value:
             journal.add(f"use {value}")
     else:
-        world.runner.run(scenario())  # type: ignore[attr-defined]
+        assert isinstance(world, AsyncWorld)
+        world.runner.run(scenario())
     assert journal.text() == (
         "open session#7,open handler#7,use handler#7@pool,close handler#7,close session#7"
     )

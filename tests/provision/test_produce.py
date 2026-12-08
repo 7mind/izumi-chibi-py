@@ -3,6 +3,7 @@ The execution of plans: the tests of Gore's produce_test.go, each on the calling
 event loop.
 """
 
+import sys
 import threading
 
 import pytest
@@ -43,6 +44,10 @@ from tests.provision.support import (
 # The threads of the test of concurrent use, and what each of them repeats.
 THREADS = 8
 ROUNDS = 25
+# The length of the chain that must be produced without deep recursion, and the recursion limit
+# of an interpreter that nobody configured.
+CHAIN = 3_000
+DEFAULT_RECURSION_LIMIT = 1_000
 
 
 def unneeded() -> int:
@@ -500,3 +505,20 @@ def test_one_plan_is_executed_and_one_locator_is_read_from_many_threads() -> Non
     opened = sum(event.startswith("open ") for event in journal.events)
     closed = sum(event.startswith("close ") for event in journal.events)
     assert opened == closed == 2 * (THREADS * ROUNDS + 1)
+
+
+# ---- size ----
+
+
+def test_a_long_chain_is_produced_and_released_without_deep_recursion(world: World) -> None:
+    journal = Journal()
+    module = ModuleDef()
+    world.bind_res(module, journal, "k0")
+    for at in range(1, CHAIN):
+        world.bind_res(module, journal, f"k{at}", f"k{at - 1}")
+    assert sys.getrecursionlimit() <= DEFAULT_RECURSION_LIMIT
+    locator = world.make(module, EMPTY, s(f"k{CHAIN - 1}"))
+    assert len(locator.keys()) == CHAIN
+    world.close(locator)
+    assert journal.events[:CHAIN] == [f"open k{at}" for at in range(CHAIN)]
+    assert journal.events[CHAIN:] == [f"close k{at}" for at in reversed(range(CHAIN))]

@@ -17,7 +17,7 @@ from izumi.distage import (
     Roots,
     StepKind,
 )
-from tests.provision.support import EMPTY, Repo, World, key
+from tests.provision.support import EMPTY, Repo, World, key, untyped
 
 
 class Database:
@@ -55,7 +55,7 @@ def module_of(*products: type[object]) -> ModuleDef:
     module = ModuleDef()
     module.make(Database).using().type(Database)
     for product in products:
-        module.make(Factory[product]).using().factory_type(product)  # type: ignore[valid-type]
+        module.make(untyped(Factory)[product]).using().factory_type(product)
     return module
 
 
@@ -222,7 +222,7 @@ def test_a_constructor_of_the_same_plan_uses_a_factory(world: World) -> None:
 # Review: E1c.
 def test_a_component_that_is_none_is_injected_as_none(world: World) -> None:
     module = ModuleDef()
-    module.make(Database).using().value(None)  # type: ignore[arg-type]
+    module.make(Database).using().value(untyped(None))
     module.make(Factory[Session]).using().factory_type(Session)
     module.make(Factory[Audited]).using().factory_type(Audited)
     locator = world.make(module, EMPTY, Factory[Session], Factory[Audited])
@@ -291,4 +291,15 @@ def test_two_factories_of_one_product_are_two_components(world: World) -> None:
         "test_two_factories_of_one_product_are_two_components.<locals>.guest: "
         "'age' (int) is not given (assisted parameters: age)"
     )
+    world.close(locator)
+
+
+def test_an_assisted_parameter_may_have_any_name(world: World) -> None:
+    def named(self: str, args: int, kwargs: bytes) -> str:
+        return f"{self} {args} {kwargs!r}"
+
+    module = ModuleDef()
+    module.make(Factory[str]).using().factory_func(named)
+    locator = world.make(module, EMPTY, Factory[str])
+    assert locator.get(Factory[str]).create(self="s", args=1, kwargs=b"k") == "s 1 b'k'"
     world.close(locator)

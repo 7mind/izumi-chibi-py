@@ -20,7 +20,7 @@ from izumi.distage.verify import Report, verify
 
 class Injector:
     """
-    Makes plans from modules and verifies modules.
+    Makes plans from modules, verifies modules and executes plans.
 
     An injector is immutable and may be used from several threads at once. With a parent locator,
     a key that a module does not bind is taken from the parent, and a key that neither has is a

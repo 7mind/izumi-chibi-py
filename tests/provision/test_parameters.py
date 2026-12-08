@@ -51,8 +51,7 @@ class G:
 DEFAULT_B = B()
 DEFAULT_E = E()
 DEFAULT_G = G()
-# The spelling from before the `|` of unions, which the linter would rewrite if it were written out.
-OptionalF = typing.Optional[F]  # noqa: UP045
+OptionalF = typing.Optional[F]  # noqa: UP045 - the spelling from before `|` is the subject
 
 
 class Target:

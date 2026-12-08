@@ -136,7 +136,7 @@ def _wanted[T](key: DIKey[T] | type[T], name: str | None) -> DIKey[T]:
     return DIKey.of(key, name)
 
 
-def raise_after(failure: BaseException | None, cleanup: ReleaseError) -> None:
+def _raise_after(failure: BaseException | None, cleanup: ReleaseError) -> None:
     """
     Decide what is raised when closing a locator failed after its use ended with `failure`, or
     without one. Call it while `cleanup` is handled.
@@ -334,12 +334,10 @@ class Locator:
 
     def _take(self, asynchronous: bool) -> list[Held]:
         """
-        Close the locator and return what it held; nothing if it was closed already. The lock
+        Close the locator and take what it holds, which is nothing once it was closed. The lock
         makes every release function belong to exactly one caller.
         """
         with self._closing:
-            if self._closed:
-                return []
             held = self._components.held
             if not asynchronous:
                 waiting = [str(item.key) for item in held if item.release_async is not None]
@@ -393,7 +391,7 @@ class Locator:
         try:
             self.close()
         except ReleaseError as cleanup:
-            raise_after(failure, cleanup)
+            _raise_after(failure, cleanup)
 
     async def __aenter__(self) -> Self:
         return self
@@ -408,4 +406,4 @@ class Locator:
         try:
             await self.aclose()
         except ReleaseError as cleanup:
-            raise_after(failure, cleanup)
+            _raise_after(failure, cleanup)

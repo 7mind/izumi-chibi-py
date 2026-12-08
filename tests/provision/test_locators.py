@@ -473,3 +473,56 @@ def test_the_plan_of_a_run_is_not_executed_without_its_local_dependencies(world:
         "cannot make int: it is a local dependency of a subcontext, "
         "which only a run of the subcontext gives"
     )
+
+
+# ---- running functions ----
+
+
+def test_run_refuses_a_function_that_must_be_awaited_and_run_async_awaits_it() -> None:
+    async def later(n: int) -> int:
+        await asyncio.sleep(0)
+        return n + 1
+
+    def plain(n: int) -> int:
+        return n + 2
+
+    module = ModuleDef()
+    module.make(int).using().value(1)
+    with Injector().produce(Injector().plan(PlannerInput([module]))) as locator:
+        with pytest.raises(DistageError) as refused:
+            locator.run(untyped(later))
+        assert type(refused.value) is DistageError
+        assert str(refused.value).endswith(
+            "later is declared with `async def`: run it with run_async()"
+        )
+        assert asyncio.run(locator.run_async(later)) == 2
+        assert asyncio.run(locator.run_async(plain)) == locator.run(plain) == 3
+        with pytest.raises(DefinitionError, match="the parameter 'x' has no annotation"):
+            locator.run(untyped(lambda x: x))
+
+
+def test_an_exception_of_the_function_that_runs_propagates_unchanged(world: World) -> None:
+    journal = Journal()
+    module = ModuleDef()
+    world.bind_res(module, journal, "a")
+    locator = world.make(module, EMPTY, s("a"))
+    for failure in (RuntimeError("boom"), LookupError("no"), Halt("halt")):
+
+        def fail(failure: BaseException = failure) -> None:
+            raise failure
+
+        with pytest.raises(type(failure)) as raised:
+            world.run_in(locator, fail)
+        assert raised.value is failure
+    # the same on the calling thread for what an iterator ends with
+    ended = StopIteration("ended")
+
+    def end() -> None:
+        raise ended
+
+    with pytest.raises(StopIteration) as stopped:
+        locator.run(end)
+    assert stopped.value is ended
+    # running releases nothing
+    assert journal.text() == "open a" and not locator.closed
+    world.close(locator)

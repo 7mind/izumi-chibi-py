@@ -85,7 +85,7 @@ class Factory[X]:
             )
         return {**self._injected, **given}
 
-    def create(self, *args: object, **kwargs: object) -> X:
+    def create(self, /, *args: object, **kwargs: object) -> X:
         """
         Make an ``X``. The assisted parameters, in the order of the constructor, are filled by
         the positional arguments and then by parameter name; one that is optional may be left
@@ -102,7 +102,7 @@ class Factory[X]:
             )
         return typing.cast(X, self._functoid.call(self._arguments(args, kwargs)))
 
-    async def create_async(self, *args: object, **kwargs: object) -> X:
+    async def create_async(self, /, *args: object, **kwargs: object) -> X:
         """Make an ``X`` as `create` does, and await a constructor declared with ``async def``."""
         made = self._functoid.call(self._arguments(args, kwargs))
         if self._functoid.is_async:
