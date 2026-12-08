@@ -9,9 +9,10 @@ import os
 import signal
 import sys
 import typing
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from types import FrameType
 from typing import Final, TextIO, assert_never
 
 from izumi.distage import cli
@@ -86,6 +87,9 @@ _TERM: Final = "TERM"
 _DUMB_TERMINAL: Final = "dumb"
 
 _log: Final = logging.getLogger("izumi.distage.roles")
+
+# What `signal.getsignal` returns.
+type _SignalHandler = Callable[[int, FrameType | None], object] | int | signal.Handlers | None
 
 
 def _shows_colors(stream: TextIO) -> bool:
@@ -212,7 +216,8 @@ def _signals(requests: _Requests) -> Iterator[None]:
     the handlers that the signals had before are back.
     """
     loop = asyncio.get_running_loop()
-    previous = {number: signal.getsignal(number) for number in _STOP_SIGNALS}
+    # the handlers to put back, for the signals whose handling was taken over
+    previous: dict[signal.Signals, _SignalHandler] = {}
     handled: list[signal.Signals] = []
 
     def release() -> None:
@@ -227,11 +232,12 @@ def _signals(requests: _Requests) -> Iterator[None]:
     try:
         try:
             for number in _STOP_SIGNALS:
+                before = signal.getsignal(number)
                 loop.add_signal_handler(number, on_signal, number)
                 handled.append(number)
+                previous[number] = before
         except NotImplementedError:
             # an event loop without signal handling, as on Windows
-            release()
             requests.cancellation_stops = True
         yield
     finally:

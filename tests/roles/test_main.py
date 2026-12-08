@@ -3,6 +3,7 @@
 import asyncio
 import signal
 import sys
+import threading
 import typing
 from collections.abc import Callable, Iterator
 
@@ -362,3 +363,28 @@ def test_without_signal_handling_an_interrupt_before_the_wait_ends_the_program(
 
     # what was acquired is released first
     assert journal.events == ["open r", "task lingering", "close r"]
+
+
+@needs_signals
+def test_without_signal_handling_main_changes_no_handler_of_a_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    refuse_signal_handlers(monkeypatch)
+    journal = Journal()
+    module = ModuleDef()
+    SYNC.task(module, journal, "t")
+    failures: list[BaseException] = []
+
+    def program() -> None:
+        try:
+            RoleAppMain(module).main(["-ll", "error", ":t"])
+        except BaseException as failure:
+            failures.append(failure)
+
+    # a thread that is not the main one may not set the handler of a signal at all
+    thread = threading.Thread(target=program)
+    thread.start()
+    thread.join()
+
+    assert failures == []
+    assert journal.events == ["task t()"]
