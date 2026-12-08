@@ -4,7 +4,7 @@ import asyncio
 import signal
 import sys
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 
@@ -33,6 +33,22 @@ needs_signals = pytest.mark.skipif(
 )
 
 STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM]
+
+
+@pytest.fixture(autouse=True)
+def signals_of_a_program() -> Iterator[None]:
+    """
+    Give the signals the handlers that a program starts with in the foreground. A test run that
+    a shell started in the background inherits SIGINT as ignored, and an interrupt that a test
+    sends to itself would then never arrive.
+    """
+    foreground = {signal.SIGINT: signal.default_int_handler, signal.SIGTERM: signal.SIG_DFL}
+    inherited = {number: signal.signal(number, handler) for number, handler in foreground.items()}
+    try:
+        yield
+    finally:
+        for number, handler in inherited.items():
+            signal.signal(number, handler)
 
 
 def main(app: RoleAppMain, *args: str) -> None:

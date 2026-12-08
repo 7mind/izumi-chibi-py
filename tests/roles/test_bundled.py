@@ -199,6 +199,36 @@ def test_services_of_the_lot_that_fail_to_stop_are_all_reported(flavour: Flavour
     assert journal.events[3:] == ["stop c", "stop b", "stop a"]
 
 
+def test_a_cancellation_is_delivered_between_two_roles_of_the_lot_that_never_wait() -> None:
+    def cancel_launch() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        task.cancel()
+
+    journal = Journal()
+    module = bundled()
+    SYNC.task(module, journal, "t1", work=lambda _: cancel_launch())
+    SYNC.task(module, journal, "t2")
+    SYNC.service(module, journal, "s1", on_start=cancel_launch)
+    SYNC.service(module, journal, "s2")
+
+    async def tasks() -> None:
+        running = Background(RoleAppMain(module), ":all-tasks")
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+
+    observed(tasks)
+    assert journal.events == ["task t1()"]
+
+    journal.reset()
+
+    async def services() -> None:
+        running = Background(RoleAppMain(module), ":all-roles")
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+
+    observed(services)
+    assert journal.events == ["start s1()", "stop s1"]
+
+
 def test_all_roles_cancelled_while_a_service_starts_stops_those_that_run() -> None:
     journal = Journal()
 

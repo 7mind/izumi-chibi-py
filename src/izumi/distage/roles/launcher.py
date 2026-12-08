@@ -226,14 +226,14 @@ def _signals(requests: _Requests) -> Iterator[None]:
         requests.wake.set()
 
     try:
-        for number in _STOP_SIGNALS:
-            loop.add_signal_handler(number, on_signal, number)
-            handled.append(number)
-    except NotImplementedError:
-        # an event loop without signal handling, as on Windows
-        release()
-        requests.cancellation_stops = True
-    try:
+        try:
+            for number in _STOP_SIGNALS:
+                loop.add_signal_handler(number, on_signal, number)
+                handled.append(number)
+        except NotImplementedError:
+            # an event loop without signal handling, as on Windows
+            release()
+            requests.cancellation_stops = True
         yield
     finally:
         release()
@@ -685,13 +685,15 @@ class RoleAppMain:
         `argv` gives another, with the standard streams, and in an event loop of its own. Call it
         on the main thread.
 
-        SIGINT and SIGTERM ask the application to stop; a second signal has its default effect. A
-        signal while the services run or start is the normal end; a signal that arrives before
-        the tasks are done fails the launch, which is noticed when the event loop runs between two
-        tasks. Where the event loop cannot handle signals, as on Windows, the interrupt of the
-        keyboard cancels the launch: while the launch waits that is the request to stop, and
-        earlier it ends the program as `KeyboardInterrupt`, after what was started was stopped and
-        released.
+        SIGINT and SIGTERM ask the application to stop; a second signal has its default effect.
+        A signal while the services start or run is the normal end: no further service starts,
+        those that run are stopped, everything is released. A signal before the tasks are done
+        fails the launch: no further task starts. A signal is noticed when the event loop has
+        handled it, which it does while a role waits; roles that never wait are not interrupted.
+
+        Where the event loop cannot handle signals, as on Windows, the interrupt of the keyboard
+        cancels the launch: while the launch waits that is the request to stop, and earlier it
+        ends the program as `KeyboardInterrupt`, after what was started was stopped and released.
 
         Returns when the launch succeeded. When it failed, prints the error to the standard error
         and raises ``SystemExit(1)``.

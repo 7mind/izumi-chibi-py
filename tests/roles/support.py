@@ -23,6 +23,9 @@ from izumi.distage.roles import (
     Stop,
 )
 
+# How long a test waits for something that must happen, in seconds.
+PATIENCE = 20.0
+
 
 class Repo(Axis):
     Prod = enum.auto()
@@ -346,9 +349,16 @@ def launch(app: RoleAppMain, *args: str, wait: bool = False) -> Result:
     out, log = io.StringIO(), io.StringIO()
     before = Surroundings.now()
     error: BaseException | None = None
+
+    async def bounded() -> None:
+        async with asyncio.timeout(PATIENCE):
+            await app.run_async(args, stdout=out, stderr=log, exit_immediately=not wait)
+
     with asyncio.Runner() as runner:
         try:
-            runner.run(app.run_async(args, stdout=out, stderr=log, exit_immediately=not wait))
+            runner.run(bounded())
+        except TimeoutError:
+            raise AssertionError(f"the launch did not end; log:\n{log.getvalue()}") from None
         except (Exception, Halt) as failure:
             error = failure
         leftover = runner.run(other_tasks())
@@ -372,10 +382,6 @@ def refused(app: RoleAppMain, args: Sequence[str], *parts: str) -> Result:
     for part in parts:
         assert part in message, f"launch{tuple(args)}: the error lacks {part!r}:\n{message}"
     return result
-
-
-# How long a test waits for something that must happen, in seconds.
-PATIENCE = 20.0
 
 
 class Background:

@@ -59,14 +59,12 @@ class LaunchShutdown(ShutdownInitiator):
 
     def listen(self, wake: Callable[[], object]) -> None:
         """
-        Have `wake` called by the first request, from the thread that makes it, and at once if
-        there was a request already.
+        Have `wake` called by the first request, from the thread that makes it. The launch
+        listens before a component can have the initiator.
         """
         with self._guard:
-            assert self._wake is None, "a launch listens once"
+            assert self._wake is None and not self._initiated, "a launch listens once, at its start"
             self._wake = wake
-            if self._initiated:
-                wake()
 
     def ignore(self) -> None:
         """Stop waking the launch: it has ended."""

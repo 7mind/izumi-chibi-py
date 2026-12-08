@@ -21,6 +21,7 @@ from izumi.distage.roles import (
 )
 from izumi.distage.roles.logs import TRACE
 from tests.roles.support import (
+    PATIENCE,
     SYNC,
     Flavour,
     Journal,
@@ -382,31 +383,33 @@ def test_launches_that_overlap_restore_the_root_logger_when_the_last_one_ends() 
         SYNC.service(second, journal, "second", on_start=second_up.set)
         first_log, second_log = io.StringIO(), io.StringIO()
         one = asyncio.ensure_future(
-            RoleAppMain(first).run_async(["-ll", "error", ":first"], stderr=first_log)
+            RoleAppMain(first).run_async(["-ll", "debug", ":first"], stderr=first_log)
         )
-        await asyncio.wait_for(first_up.wait(), 20)
+        await asyncio.wait_for(first_up.wait(), PATIENCE)
         two = asyncio.ensure_future(
-            RoleAppMain(second).run_async(["-ll", "debug", ":second"], stderr=second_log)
+            RoleAppMain(second).run_async(["-ll", "error", ":second"], stderr=second_log)
         )
-        await asyncio.wait_for(second_up.wait(), 20)
+        await asyncio.wait_for(second_up.wait(), PATIENCE)
 
         # both have their handler there, each at its own level
         assert len(root.handlers) == 2 and not set(root.handlers) & set(before)
         assert root.level == logging.DEBUG
         logging.getLogger("elsewhere").error("for both")
-        logging.getLogger("elsewhere").info("for the second")
+        logging.getLogger("elsewhere").debug("for the first")
 
         # the one that started first ends first
         one.cancel()
         await asyncio.wait([one])
-        assert len(root.handlers) == 1 and root.level == logging.DEBUG
+        assert len(root.handlers) == 1 and root.level == logging.ERROR
         two.cancel()
         await asyncio.wait([two])
         assert root.handlers == before and root.level == logging.WARNING
 
-        assert first_log.getvalue().count("\n") == 1 and "for both" in first_log.getvalue()
-        assert "for both" in second_log.getvalue()
-        assert "for the second" in second_log.getvalue()
+        assert "ERROR elsewhere: for both\n" in first_log.getvalue()
+        assert "DEBUG elsewhere: for the first\n" in first_log.getvalue()
+        assert [line.split(" ", 1)[1] for line in second_log.getvalue().splitlines()] == [
+            "ERROR elsewhere: for both"
+        ]
 
     with root_with(previous, logging.WARNING):
         asyncio.run(scenario())
