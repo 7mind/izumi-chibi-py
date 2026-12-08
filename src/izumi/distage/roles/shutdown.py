@@ -46,12 +46,6 @@ class LaunchShutdown(ShutdownInitiator):
                 self._wake()
 
     @property
-    def initiated(self) -> bool:
-        """Whether the end was asked for."""
-        with self._guard:
-            return self._initiated
-
-    @property
     def cause(self) -> BaseException | None:
         """The cause that the first request gave, if there was a request and it gave one."""
         with self._guard:
@@ -63,7 +57,7 @@ class LaunchShutdown(ShutdownInitiator):
         listens before a component can have the initiator.
         """
         with self._guard:
-            assert self._wake is None and not self._initiated, "a launch listens once, at its start"
+            assert self._wake is None and not self._initiated, "a launch listens at its start"
             self._wake = wake
 
     def ignore(self) -> None:

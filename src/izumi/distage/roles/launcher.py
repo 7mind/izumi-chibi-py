@@ -327,7 +327,6 @@ class _Launch:
         ]
         tasks = [entry for entry in entrypoints if entry.role.kind is RoleKind.TASK]
         services = [entry for entry in entrypoints if entry.role.kind is RoleKind.SERVICE]
-        shutdown = self.prepared.shutdown
 
         _log.info("Going to run tasks", extra={"tasks": len(tasks)})
         for entry in tasks:
@@ -344,8 +343,7 @@ class _Launch:
             _log.info("Task finished", extra={"task": entry.id})
         if not services:
             _log.info("No services to run, exiting...")
-            if shutdown.cause is not None:
-                failures.add(shutdown.cause)
+            self._add_cause(failures)
             return
 
         _log.info("Going to run services", extra={"services": len(services)})
@@ -356,9 +354,14 @@ class _Launch:
             failures.add(failure)
         # As for the release: a cancellation that ended the wait was delivered by now.
         _log.info("Going to shut down...")
-        if shutdown.cause is not None:
-            failures.add(shutdown.cause)
+        self._add_cause(failures)
         await self._stop(running, failures)
+
+    def _add_cause(self, failures: Failures) -> None:
+        """Make the cause that the `ShutdownInitiator` was given, if any, a failure of the launch."""
+        cause = self.prepared.shutdown.cause
+        if cause is not None:
+            failures.add(cause)
 
     async def _checkpoint(self) -> None:
         """
