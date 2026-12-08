@@ -26,12 +26,54 @@ from izumi.distage.origin import Origin
 if sys.version_info >= (3, 14):
     import annotationlib
 
+    def _bare(function: object) -> types.FunctionType | None:
+        """A copy of a function written in Python, without its annotations."""
+        if not isinstance(function, types.FunctionType):
+            return None
+        bare = types.FunctionType(
+            function.__code__,
+            function.__globals__,
+            function.__name__,
+            function.__defaults__,
+            function.__closure__,
+        )
+        bare.__kwdefaults__ = function.__kwdefaults__
+        return bare
+
+    def _without_annotations(target: object) -> Callable[..., object] | None:
+        """A callable with the parameters of `target` and no annotations, if there is a function."""
+        if isinstance(target, types.MethodType):
+            function = _bare(_unwrapped(target.__func__))
+            return None if function is None else types.MethodType(function, target.__self__)
+        wrapped = _unwrapped(target)
+        if isinstance(wrapped, types.FunctionType):
+            return _bare(wrapped)
+        if wrapped is target and not isinstance(target, type) and not inspect.isroutine(target):
+            # an object with __call__
+            function = _bare(getattr(type(target), _CALL))
+            return None if function is None else types.MethodType(function, target)
+        return None
+
     def _signature(target: Callable[..., object]) -> inspect.Signature:
-        # Annotations are not needed here, and evaluating them could fail on an undefined name.
-        return inspect.signature(target, annotation_format=annotationlib.Format.FORWARDREF)
+        try:
+            # The annotations are not needed here. As strings they do not depend on what the
+            # names in them mean.
+            return inspect.signature(target, annotation_format=annotationlib.Format.STRING)
+        except Exception:
+            # An annotation raises even so, as `1 / 0` does: read the parameters without them.
+            bare = _without_annotations(target)
+            if bare is None:
+                raise
+            return inspect.signature(bare)
 
     def _raw_annotations(owner: Callable[..., object]) -> dict[str, object]:
-        return annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
+        try:
+            # keeps what can be evaluated, with the names of enclosing scopes
+            return annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
+        except Exception:
+            # An annotation raises something else than a NameError when it is evaluated. Only
+            # the source of each annotation tells them apart then, if that can be had.
+            return dict(annotationlib.get_annotations(owner, format=annotationlib.Format.STRING))
 
     # What a partial application leaves open among its positional arguments.
     _PLACEHOLDERS: tuple[object, ...] = (functools.Placeholder,)
@@ -76,7 +118,7 @@ class Param:
     One parameter of a functoid.
 
     `name` is the name of the parameter, or ``+<key>`` for a dependency added with
-    `Functoid.add_dependency`. `optional` says that the dependency may be absent: the type of the
+    `Functoid.add_dependency` (``+<key>#2`` and so on when added keys render alike). `optional` says that the dependency may be absent: the type of the
     parameter is ``X | None`` or the callable has a default for it. `default` is that default, and
     `None` when `has_default` is false.
     """
@@ -197,12 +239,32 @@ def _shape(fn: object) -> _Shape:
         return _Shape(tuple(_read_parameters(fn, described)), fn.__func__, described)
     if inspect.isroutine(fn):
         return _Shape(tuple(_read_parameters(fn, described)), fn, described)
-    wrapped = inspect.unwrap(fn)
+    wrapped = _unwrapped(fn)
+    if wrapped is None:
+        raise DefinitionError(
+            [
+                f"the chain of __wrapped__ of {_name_of(described)} cannot be followed: "
+                "it leads back to itself"
+            ],
+            origin=Origin.of_caller(),
+            key=None,
+        )
     if wrapped is not fn:
         # an object that wraps a callable, as functools.cache makes one: the signature is read
         # through it, and the annotations are those of what it wraps
         return _Shape(tuple(_read_parameters(fn, described)), _shape(wrapped).owner, described)
     return _Shape(tuple(_read_parameters(fn, described)), type(fn).__call__, described)
+
+
+def _unwrapped(fn: object) -> object | None:
+    """What the chain of ``__wrapped__`` of a callable leads to; `None` if it cannot be followed."""
+    if not callable(fn):
+        return fn
+    try:
+        wrapped: object = inspect.unwrap(fn)
+    except ValueError:
+        return None
+    return wrapped
 
 
 def _described(fn: object) -> object:
@@ -217,8 +279,8 @@ def _described(fn: object) -> object:
     origin = typing.get_origin(target)
     if isinstance(origin, type):
         return origin
-    wrapped = inspect.unwrap(target) if callable(target) else target
-    return _described(wrapped) if wrapped is not target else type(target)
+    wrapped = _unwrapped(target)
+    return type(target) if wrapped is None or wrapped is target else _described(wrapped)
 
 
 def callable_name(fn: object) -> str:
@@ -237,7 +299,8 @@ def _name_of(described: object) -> str:
 
 def _origin_of(described: object) -> Origin | None:
     """Where a function or a class is defined, if its source is known."""
-    target: object = inspect.unwrap(described) if callable(described) else described
+    wrapped = _unwrapped(described)
+    target = described if wrapped is None else wrapped
     code: object = getattr(target, "__code__", None)
     if isinstance(code, types.CodeType):
         return Origin(code.co_filename, code.co_firstlineno)
@@ -289,7 +352,8 @@ def _annotation_probe() -> None:
 
 def _resolve_one(owner: Callable[..., object], name: str, raw: object) -> object:
     """Resolve one annotation the way `typing.get_type_hints` resolves those of `owner`."""
-    namespace: dict[str, Any] = getattr(inspect.unwrap(owner), "__globals__", {})
+    wrapped = _unwrapped(owner)
+    namespace: dict[str, Any] = getattr(owner if wrapped is None else wrapped, "__globals__", {})
     probe = types.FunctionType(_annotation_probe.__code__, namespace)
     probe.__annotations__ = {name: raw}
     probe.__type_params__ = getattr(owner, "__type_params__", ())
@@ -309,9 +373,15 @@ def _hints(
         # Some annotation of the function cannot be evaluated: find out which. One that does not
         # belong to a parameter, such as that of the result, does not matter.
         pass
-    raw = _raw_annotations(owner)
     resolved: dict[str, object] = {}
     failed: dict[str, str] = {}
+    try:
+        raw = _raw_annotations(owner)
+    except Exception as error:
+        # The annotations of a function are evaluated together when they are evaluated lazily:
+        # which of them raised cannot be told, and none of them is known.
+        reason = f"{type(error).__name__}: {error}, raised while the annotations were evaluated"
+        return resolved, dict.fromkeys(names, reason)
     for name in names:
         if name not in raw:
             continue
@@ -616,11 +686,19 @@ class Functoid(Generic[T_co]):
         """
         params = list(self.params)
         names = {param.name for param in params}
+        added = {param.key for param in params if param.passing is Passing.NOT_PASSED}
         for key in keys:
-            name = f"{_ADDED_DEPENDENCY_PREFIX}{key}"
-            if name not in names:
-                names.add(name)
-                params.append(Param(name, key, Passing.NOT_PASSED, False, False, None))
+            if key in added:
+                continue
+            added.add(key)
+            # two keys may render alike, as two classes of one name do: the names stay distinct
+            name = rendered = f"{_ADDED_DEPENDENCY_PREFIX}{key}"
+            ordinal = 1
+            while name in names:
+                ordinal += 1
+                name = f"{rendered}#{ordinal}"
+            names.add(name)
+            params.append(Param(name, key, Passing.NOT_PASSED, False, False, None))
         return replace(self, params=tuple(params))
 
     def call(self, arguments: Mapping[str, object]) -> T_co:

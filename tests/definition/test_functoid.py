@@ -1054,3 +1054,121 @@ def test_of_modifier_refuses_a_callable_without_a_parameter() -> None:
         Functoid.of_modifier(lambda: 1, A_KEY)
     with pytest.raises(DefinitionError, match="has no parameter to receive the A it modifies"):
         Functoid.of_modifier(lambda *args: args, A_KEY)
+
+
+# ---- corrections after the review ----
+
+
+def test_added_dependencies_that_render_alike_are_all_kept() -> None:
+    def scope() -> type:
+        class Service:
+            pass
+
+        return Service
+
+    first, second = key_of(scope()), key_of(scope())
+    assert first != second and str(first) == str(second)
+    functoid = Functoid.of(lambda: "made").add_dependency(first, second, first)
+    assert functoid.dependencies() == (first, second)
+    names = [param.name for param in functoid.params]
+    assert names[0] == "+Service" and len(set(names)) == 2
+    assert functoid.add_dependency(second, first).params == functoid.params
+    assert functoid.call({names[0]: 1, names[1]: 2}) == "made"
+
+
+def test_an_added_dependency_is_kept_beside_a_parameter_of_the_same_key() -> None:
+    functoid = Functoid.of(three).add_dependency(A_KEY)
+    assert [param.name for param in functoid.params] == ["a", "b", "c", "+A"]
+
+
+def test_an_annotation_that_raises_when_it_is_evaluated_is_refused_by_parameter() -> None:
+    def make(a: A, dep: int) -> int:
+        raise NotImplementedError
+
+    make.__annotations__["dep"] = "1 / 0"
+    assert refusal(make).problems == (
+        f"{callable_name(make)}: the parameter 'dep' has an annotation that cannot be resolved "
+        "(ZeroDivisionError: division by zero)",
+    )
+
+
+_FAILING_LAZY_SOURCE = """
+class Dep:
+    pass
+
+
+def make(dep: 1 / 0):
+    raise NotImplementedError
+
+
+def broken(dep: Dep, failing: 1 / 0) -> Dep:
+    raise NotImplementedError
+
+
+def without_parameters() -> 1 / 0:
+    return "made"
+
+
+class Broken:
+    def __init__(self, failing: [].missing) -> None:
+        pass
+
+    def method(self, failing: [].missing) -> None:
+        pass
+
+    def __call__(self, failing: [].missing) -> None:
+        pass
+"""
+
+
+@pytest.mark.skipif(sys.version_info < (3, 14), reason="annotations are evaluated lazily from 3.14")
+def test_a_lazily_evaluated_annotation_that_raises_is_refused_by_parameter() -> None:
+    name = "tests_definition_failing_lazy_annotations"
+    module = types.ModuleType(name)
+    sys.modules[name] = module
+    try:
+        exec(compile(_FAILING_LAZY_SOURCE, f"{name}.py", "exec"), module.__dict__)
+        assert Functoid.of(module.without_parameters).call({}) == "made"
+        made = refusal(module.make)
+        broken = refusal(module.broken)
+        instance = object.__new__(module.Broken)
+        of_class = [refusal(fn) for fn in (module.Broken, instance.method, instance)]
+        modifier = Functoid.of_modifier(module.make, A_KEY)
+    finally:
+        del sys.modules[name]
+    division = "ZeroDivisionError: division by zero, raised while the annotations were evaluated"
+    assert made.problems == (
+        f"{name}.make: the parameter 'dep' has an annotation that cannot be resolved ({division})",
+    )
+    # the annotations of one function are evaluated together: which of them raised is not known
+    assert broken.problems == tuple(
+        f"{name}.broken: the parameter {parameter!r} has an annotation that cannot be resolved "
+        f"({division})"
+        for parameter in ("dep", "failing")
+    )
+    for error in of_class:
+        assert len(error.problems) == 1
+        assert (
+            "the parameter 'failing' has an annotation that cannot be resolved (AttributeError"
+            in (error.problems[0])
+        )
+    assert shapes(modifier) == [required("dep", A_KEY)]
+
+
+def test_a_wrapper_chain_that_cannot_be_followed_is_refused() -> None:
+    def looped(a: A) -> A:
+        return a
+
+    untyped(looped).__wrapped__ = looped
+
+    class Looped:
+        def __init__(self) -> None:
+            self.__wrapped__ = self
+
+        def __call__(self, a: A) -> A:
+            return a
+
+    for fn in (looped, Looped(), functools.partial(Looped())):
+        error = refusal(fn)
+        assert "cannot be read" in error.problems[0] or "cannot be followed" in error.problems[0]
+    assert callable_name(Looped()).endswith("Looped")
