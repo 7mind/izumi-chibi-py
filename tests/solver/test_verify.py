@@ -459,6 +459,16 @@ def test_a_budget_that_does_not_suffice_gives_an_incomplete_verdict_which_is_not
     assert verdict.examined == 3
 
 
+def test_a_budget_of_zero_examines_nothing_and_gives_an_incomplete_verdict() -> None:
+    """Zero is not a default, as it is in Go."""
+    verdict = _two_choices().compiled.verify(VerifyOptions(budget=0))
+    assert verdict.incomplete
+    assert not verdict.ok
+    assert verdict.examined == 0
+    assert verdict.findings == ()
+    assert verdict.reached == (False,)
+
+
 # Go: TestVerifyOptions.
 def test_the_same_problem_gives_the_same_verdict() -> None:
     compiled = _two_choices().compiled

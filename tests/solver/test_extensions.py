@@ -210,6 +210,22 @@ def test_the_parents_form_a_forest_also_when_a_late_requirement_passes_through_a
     assert solution.path(A) == (A,)
 
 
+def test_the_parent_of_a_key_required_through_a_fallback_only_later_is_the_first_edge_followed() -> (
+    None
+):
+    """
+    A is an optional root and delegates to B, which nothing binds. C requires A, so A requires B
+    from then on; D requires B itself. The walk learns of the requirement through the fallback
+    only when it is over, so the path of the failure is the one through D.
+    """
+    solution = problem(
+        4, (want(A), need(C), need(D)), define(C, need(A)), define(D, need(B)), fallback=((A, B),)
+    ).solve(())
+    assert kinds(solution) == [(IssueKind.MISSING, B)]
+    assert solution.path(B) == (D, B)
+    assert solution.path(A) == (C, A)
+
+
 # ---- weak elements ----
 
 SET, TARGET, OTHER = 0, 1, 2
@@ -307,6 +323,16 @@ def test_a_weak_element_that_refers_to_its_own_set_is_a_cycle() -> None:
     compiled = problem(1, (need(SET),), weak(SET, SET))
     assert [issue.cycle for issue in compiled.solve(()).issues] == [(SET,)]
     assert [finding.issue.cycle for finding in verified(compiled).findings] == [(SET,)]
+
+
+def test_planning_names_a_cycle_by_where_it_closed_and_verification_by_its_smallest_key() -> None:
+    """Two sets, each a weak element of the other, with the second as the first root. The oracle
+    accepts the pair because it is one circle."""
+    compiled = problem(2, (need(1), need(0)), weak(0, 1), weak(1, 0))
+    solution = compiled.solve(())
+    assert [(issue.key, issue.cycle) for issue in solution.issues] == [(1, (1, 0))]
+    verdict = verified(compiled)
+    assert [(f.issue.key, f.issue.cycle) for f in verdict.findings] == [(0, (0, 1))]
 
 
 def test_a_cycle_through_a_weak_element_is_listed_after_the_issues_of_the_walk() -> None:

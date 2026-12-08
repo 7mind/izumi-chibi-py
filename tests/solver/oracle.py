@@ -95,6 +95,8 @@ def plan_everywhere(compiled: Compiled, excluded: Exclusions) -> Planned:
             planned.failing.add(activation)
         for issue in solution.issues:
             if issue.kind is IssueKind.CYCLE:
+                # planning names the key at which the walk closed the circle
+                assert issue.key == issue.cycle[0], (problem, activation, issue)
                 planned.cycles = True
             else:
                 planned.issues.add(issue_identity(issue))
@@ -171,6 +173,10 @@ def compare(what: str, compiled: Compiled, excluded: Exclusions) -> tuple[Verdic
     solutions: dict[Activation, Solution] = {}
     covered: set[Activation] = set()
     for finding in made:
+        if finding.issue.kind is IssueKind.CYCLE:
+            # verification names a circle by its smallest key, wherever it was closed
+            cycle = finding.issue.cycle
+            assert finding.issue.key == cycle[0] == min(cycle), context
         assert is_complete(finding.example), context
         assert not is_excluded(excluded, finding.example), context
         assert subsumes(finding.cube, finding.example), context
