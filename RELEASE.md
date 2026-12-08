@@ -1,6 +1,7 @@
 # Release Process
 
 This project uses **single-source versioning** - you only need to update the version in one place.
+A release is published by the workflow `.github/workflows/ci.yml` when a tag `v*` is pushed.
 
 ## Version Management
 
@@ -38,7 +39,19 @@ Edit `src/izumi/__init__.py` and change the version:
 __version__ = "0.2.1"  # or whatever the new version is
 ```
 
-### 3. Commit and Tag
+### 3. Try the distributions (optional)
+
+Whatever is to be tried outside the repository is tried now, before the tag: once the tag is
+pushed, the version is on PyPI and cannot be uploaded again.
+
+```bash
+rm -rf dist/
+uv build
+twine check dist/*
+twine upload --repository testpypi dist/*   # needs an account on TestPyPI
+```
+
+### 4. Commit and Tag
 
 ```bash
 git add src/izumi/__init__.py
@@ -47,25 +60,19 @@ git tag v0.2.1
 git push origin main --tags
 ```
 
-### 4. Build and Publish
+### 5. The workflow publishes
 
-```bash
-# Clean previous builds
-rm -rf dist/
+The push of the tag starts `.github/workflows/ci.yml`, which does the rest by itself:
 
-# Build package (version is read automatically from __init__.py)
-uv build
+- `test`: lint, type checks and the tests on Python 3.12, 3.13 and 3.14;
+- `build`: `scripts.py dist`, `uv build` and `twine check`, and the distributions as an artifact;
+- `publish`: uploads that artifact to PyPI;
+- `release`: creates the GitHub release of the tag with the wheel and the sdist attached; a tag
+  with a hyphen in its name is marked as a pre-release.
 
-# Check the build
-ls -lh dist/
-twine check dist/*
-
-# Upload to PyPI (test first)
-twine upload --repository testpypi dist/*
-
-# Upload to production PyPI
-twine upload dist/*
-```
+There is no manual upload after the tag. `publish` and `release` both wait for `build` and do not
+wait for each other: when `test` or `build` fails, nothing is published. A version that has
+reached PyPI cannot be uploaded again; a mistake in it is corrected under a new version.
 
 ## Notes
 
@@ -74,5 +81,4 @@ twine upload dist/*
 - The build system automatically extracts `__version__` from `__init__.py`
 - This ensures version consistency across package metadata and Python imports
 - The sdist holds only what `[tool.hatch.build.targets.sdist]` in `pyproject.toml` lists, and
-  `scripts.py dist` fails if a distribution holds anything else: build from a clean checkout all
-  the same
+  `scripts.py dist` fails if a distribution holds anything else
