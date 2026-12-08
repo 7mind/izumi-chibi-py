@@ -31,7 +31,9 @@ class Axis(enum.Enum):
 
     An axis is identified by its class: choices of two axes are different even when their member
     names are equal. An axis needs at least one member, and its members need distinct values and
-    names that differ in more than case (`enum.auto()` gives distinct values).
+    names that differ in more than case (`enum.auto()` gives distinct values). It must not mix in
+    a data type (``class Region(str, Axis)``): its members would be compared by value. A faulty
+    axis is refused when it is first used in a definition or an activation.
     """
 
     @classmethod
@@ -84,6 +86,19 @@ def axis_problems(axis: object) -> tuple[str, ...]:
         problems.append(f"the axis {qualified} has an empty name")
     if any(character in name for character in _RESERVED_IN_AXIS_NAME):
         problems.append(f"the axis name \"{name}\" must not contain ':', ',' or a space")
+    if axis.__eq__ is not object.__eq__ or axis.__hash__ is not enum.Enum.__hash__:
+        # Choices are kept in frozensets: members that are equal to their values, or to members
+        # of another axis with the same value, would be lost there.
+        foreign = [
+            base.__name__
+            for base in axis.__mro__
+            if base is not object and not issubclass(base, enum.Enum)
+        ]
+        cause = f"mixes in the data type {foreign[0]}" if foreign else "defines __eq__ or __hash__"
+        problems.append(
+            f'the axis "{name}" {cause}, so its choices are compared by value: '
+            "an axis is a plain subclass of Axis"
+        )
     members = list(axis)
     if not members:
         problems.append(f'the axis "{name}" ({qualified}) has no choices')

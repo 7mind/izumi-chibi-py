@@ -11,9 +11,18 @@ from __future__ import annotations
 import enum
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import assert_never
 
 from izumi.distage.axis import Activation, ActivationError, Axis
-from izumi.distage.bindings import Binding, FunctoidImpl, ResourceImpl
+from izumi.distage.bindings import (
+    Binding,
+    FactoryImpl,
+    FunctoidImpl,
+    RefImpl,
+    ResourceImpl,
+    SubcontextImpl,
+    ValueImpl,
+)
 from izumi.distage.keys import DefinitionError, DIKey, DistageError
 
 __all__ = [
@@ -77,6 +86,10 @@ class Issue:
     cycle: tuple[DIKey[object], ...]
 
     def __post_init__(self) -> None:
+        # snapshots: a list that the caller keeps must not change the issue later
+        object.__setattr__(self, "path", tuple(self.path))
+        object.__setattr__(self, "bindings", tuple(self.bindings))
+        object.__setattr__(self, "cycle", tuple(self.cycle))
         assert (self.kind is IssueKind.UNSET_AXIS) == (self.axis is not None), (
             "exactly an UNSET_AXIS issue names an axis"
         )
@@ -103,6 +116,8 @@ class Issue:
             case IssueKind.DEPENDENCY_CYCLE:
                 lines.append(f"    cycle: {_keys_string((*self.cycle, self.cycle[0]))}")
                 label = "bindings"
+            case _:
+                assert_never(self.kind)
         if self.bindings:
             lines.append(f"    {label}:")
             lines.extend(f"        {binding}" for binding in self.bindings)
@@ -165,15 +180,17 @@ class ProvisioningError(DistageError):
         self.key = key
         self.binding = binding
         self.cleanup = cleanup
-        provider: str | None = None
-        if binding is not None:
-            match binding.implementation:
-                case FunctoidImpl(functoid):
-                    provider = functoid.name
-                case ResourceImpl(lifecycle):
-                    provider = lifecycle.acquire.name
-                case _:
-                    provider = None
+        provider: str | None
+        implementation = None if binding is None else binding.implementation
+        match implementation:
+            case FunctoidImpl(functoid) | FactoryImpl(functoid):
+                provider = functoid.name
+            case ResourceImpl(lifecycle):
+                provider = lifecycle.acquire.name
+            case ValueImpl() | RefImpl() | SubcontextImpl() | None:
+                provider = None
+            case _:
+                assert_never(implementation)
         if binding is None:
             message = f"cannot make {key}: {reason}"
         elif provider is None:

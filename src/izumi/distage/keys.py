@@ -13,7 +13,7 @@ import functools
 import operator
 import types
 import typing
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Generic, NewType, ParamSpec, TypeAliasType, TypeVar, TypeVarTuple
 
@@ -26,8 +26,31 @@ _BUILTINS = "builtins"
 T_co = TypeVar("T_co", covariant=True)
 
 
+def _restore(
+    cls: type[DistageError], arguments: tuple[object, ...], state: dict[str, object]
+) -> DistageError:
+    """Rebuild an error from what `DistageError.__reduce__` gave, without calling its constructor."""
+    error = cls.__new__(cls, *arguments)
+    vars(error).update(state)
+    return error
+
+
 class DistageError(Exception):
-    """Base of every error that `izumi.distage` raises."""
+    """
+    Base of every error that `izumi.distage` raises.
+
+    An error survives pickling, as a worker process of a test runner needs it, with its type, its
+    message and its attributes, whenever the attributes can be pickled themselves: the constructor
+    is not called again, the attributes are copied.
+    """
+
+    def __reduce__(
+        self,
+    ) -> tuple[
+        Callable[..., DistageError],
+        tuple[type[DistageError], tuple[object, ...], dict[str, object]],
+    ]:
+        return (_restore, (type(self), self.args, dict(vars(self))))
 
 
 class DefinitionError(DistageError):
@@ -72,6 +95,18 @@ class Id:
     """The name of a key, as metadata of `Annotated`: ``Annotated[Database, Id("replica")]``."""
 
     value: str
+
+    def __post_init__(self) -> None:
+        if not _is_text(self.value):
+            raise DefinitionError(
+                [f"the value of an Id is a str, not {self.value!r}"],
+                origin=Origin.of_caller(),
+                key=None,
+            )
+
+
+def _is_text(value: object) -> bool:
+    return isinstance(value, str)
 
 
 class _Refused(Exception):
@@ -154,34 +189,54 @@ def type_name(tpe: object) -> str:
 type _Expanding = frozenset[TypeAliasType]
 
 
-def _expand(
-    alias: TypeAliasType, arguments: tuple[object, ...] | None, expanding: _Expanding
-) -> tuple[object, _Expanding]:
+def _expand(alias: TypeAliasType, expanding: _Expanding) -> tuple[object, _Expanding]:
     """
-    Return the value of a ``type`` alias, with its arguments filled in if it has any, and the
-    aliases that are being expanded now. An alias that is reached from its own value is refused.
+    Return the value of a ``type`` alias and the aliases that are being expanded now. An alias
+    that is reached from its own value is refused.
     """
     if alias in expanding:
         raise _Refused(f"the type alias {alias.__name__} refers to itself")
-    value: Any = alias.__value__
-    return (value if arguments is None else value[arguments]), expanding | {alias}
+    return alias.__value__, expanding | {alias}
+
+
+def _refused_application(form: object) -> _Refused:
+    return _Refused(
+        f"{_describe(form)} applies a generic type alias, which is not expanded: "
+        "write the type it stands for"
+    )
+
+
+def _is_spelled_with_typing(form: object, origin: type) -> bool:
+    """
+    Whether a form is an alias of `typing` for a class that lives elsewhere, as ``typing.List[int]``
+    is for `list`: the form then has another spelling, with the class itself.
+    """
+    return (
+        not isinstance(form, types.GenericAlias)
+        and form.__module__ == typing.__name__
+        and origin.__module__ != typing.__name__
+    )
 
 
 def _rebuild(form: object, origin: object, expanding: _Expanding) -> object:
     """
     Spell a parameterised type form in the one way that is the key: the class it is made from,
-    subscribed with normalised arguments. ``typing.List[int]`` becomes ``list[int]``.
+    subscribed with normalised arguments. ``typing.List[int]`` becomes ``list[int]``. A form
+    that is spelled that way already is returned as it is, the same object.
     """
     if isinstance(origin, TypeAliasType):
-        return _normalise_argument(*_expand(origin, typing.get_args(form), expanding))
+        raise _refused_application(form)
     if not isinstance(origin, type):
         return form
     if not hasattr(form, "__args__"):
         # an alias of typing without arguments, such as typing.List
         return origin
-    generic: Any = origin
     arguments = typing.get_args(form)
-    return generic[tuple(_normalise_argument(argument, expanding) for argument in arguments)]
+    normalised = tuple(_normalise_argument(argument, expanding) for argument in arguments)
+    if normalised == arguments and not _is_spelled_with_typing(form, origin):
+        return form
+    generic: Any = origin
+    return generic[normalised[0] if len(normalised) == 1 else normalised]
 
 
 def _normalise_argument(argument: object, expanding: _Expanding) -> object:
@@ -195,7 +250,7 @@ def _normalise_argument(argument: object, expanding: _Expanding) -> object:
     if isinstance(argument, TypeVar | ParamSpec | TypeVarTuple):
         raise _Refused(f"the type variable {argument.__name__} has no value")
     if isinstance(argument, TypeAliasType):
-        return _normalise_argument(*_expand(argument, None, expanding))
+        return _normalise_argument(*_expand(argument, expanding))
     if is_annotated(argument):
         base, *metadata = typing.get_args(argument)
         if any(isinstance(item, Id) for item in metadata):
@@ -229,9 +284,9 @@ def _normalise(tpe: object) -> tuple[object, str | None]:
             if ids:
                 name = ids[0].value
         elif isinstance(form, TypeAliasType):
-            form, expanding = _expand(form, None, expanding)
-        elif isinstance(alias := typing.get_origin(form), TypeAliasType):
-            form, expanding = _expand(alias, typing.get_args(form), expanding)
+            form, expanding = _expand(form, expanding)
+        elif isinstance(typing.get_origin(form), TypeAliasType):
+            raise _refused_application(form)
         else:
             break
     if isinstance(form, str | typing.ForwardRef):
@@ -271,12 +326,13 @@ class DIKey(Generic[T_co]):
     key: ``Annotated[X, Id("n")]`` is the key of ``X`` named ``n`` (other metadata is ignored),
     aliases of `typing` are replaced by the classes they stand for (``typing.List[X]`` is
     ``list[X]``), also inside type arguments, and an alias declared with ``type`` stands for its
-    value. Two keys are equal iff their normalised type forms and their names are equal.
+    value; an application of a generic ``type`` alias (``Pair[int]``) is not expanded and is
+    refused. A form that is spelled in the normal way already is kept as the same object. Two keys are equal iff their normalised type forms and their names are equal.
 
     Not keys, each a `DefinitionError`: ``None``, ``Any``, ``object``, a union (also ``X | None``:
     optionality belongs to a parameter), a type variable, a string, a value that is not a type,
-    and anything unhashable. An empty name, more than one `Id`, an `Id` on a type argument, and a
-    `name` given together with an `Id` are errors too.
+    and anything unhashable. An empty name, a name that is not a `str`, more than one `Id`, an
+    `Id` on a type argument, and a `name` given together with an `Id` are errors too.
     """
 
     tpe: type[T_co]
@@ -288,6 +344,10 @@ class DIKey(Generic[T_co]):
         except _Refused as refusal:
             raise DefinitionError([str(refusal)], origin=Origin.of_caller(), key=None) from None
         name = self.name
+        if name is not None and not _is_text(name):
+            raise DefinitionError(
+                [f"the name of a key is a str, not {name!r}"], origin=Origin.of_caller(), key=None
+            )
         if id_name is not None:
             if name is not None:
                 raise DefinitionError(
@@ -321,6 +381,10 @@ class DIKey(Generic[T_co]):
 
     def named(self, name: str) -> DIKey[T_co]:
         """Return the key of the same type with the given name, which replaces the one it has."""
+        if not _is_text(name):
+            raise DefinitionError(
+                [f"the name of a key is a str, not {name!r}"], origin=Origin.of_caller(), key=None
+            )
         return DIKey(self.tpe, name)
 
     def __str__(self) -> str:
@@ -367,3 +431,9 @@ def split_optional(annotation: object) -> tuple[object, bool]:
         return members[0], True
     annotated: Any = Annotated
     return annotated[(members[0], *metadata)], True
+
+
+def applied(generic: type, argument: object) -> object:
+    """Subscribe a generic class with a type form that is known only at run time: ``generic[argument]``."""
+    subscriptable: Any = generic
+    return subscriptable[argument]

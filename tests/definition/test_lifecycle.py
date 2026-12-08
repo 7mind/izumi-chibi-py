@@ -149,7 +149,7 @@ def test_a_release_function_that_returns_a_coroutine_without_being_async_is_refu
     assert not lifecycle.is_async
     acquired = acquire(lifecycle, loop)
     assert acquired.release is not None
-    with pytest.raises(DistageError, match="returned a coroutine, but it is not declared with"):
+    with pytest.raises(DistageError, match="returned an awaitable, but it is not declared with"):
         acquired.release()
     assert recorder.events == ["open db"]
 
@@ -400,3 +400,66 @@ def test_a_lifecycle_is_immutable(loop: asyncio.Runner) -> None:
         untyped(lifecycle).acquire = None
     with pytest.raises(AttributeError):
         untyped(acquire(lifecycle, loop)).value = 2
+
+
+# ---- corrections after the review ----
+
+
+class Pending:
+    """An awaitable that is not a coroutine."""
+
+    def __await__(self) -> Iterator[None]:
+        yield None
+
+
+def test_a_release_function_that_returns_any_awaitable_without_being_async_is_refused(
+    loop: asyncio.Runner,
+) -> None:
+    recorder = Recorder()
+    lifecycle = Lifecycle.make(
+        recorder.open, lambda connection: untyped((connection, Pending())[1])
+    )
+    acquired = acquire(lifecycle, loop)
+    assert acquired.release is not None
+    with pytest.raises(DistageError, match="returned an awaitable, but it is not declared with"):
+        acquired.release()
+
+
+def test_the_release_function_must_accept_exactly_one_positional_argument() -> None:
+    recorder = Recorder()
+
+    def none() -> None:
+        raise NotImplementedError
+
+    def two(connection: Connection, other: int) -> None:
+        raise NotImplementedError
+
+    def by_name_only(*, connection: Connection) -> None:
+        raise NotImplementedError
+
+    async def none_async() -> None:
+        raise NotImplementedError
+
+    for release in (none, two, by_name_only, none_async):
+        with pytest.raises(DefinitionError) as raised:
+            line = here(1)
+            Lifecycle.make(recorder.open, untyped(release))
+        assert raised.value.origin == Origin(__file__, line)
+        assert (
+            f"the release function {release.__module__}.{release.__qualname__} must accept "
+            in (raised.value.problems[0])
+        )
+        assert "exactly one positional argument" in raised.value.problems[0]
+
+
+def test_a_release_function_with_further_optional_parameters_is_accepted() -> None:
+    recorder = Recorder()
+
+    def with_default(connection: Connection, force: bool = False) -> None:
+        raise NotImplementedError
+
+    def variadic(*connections: Connection) -> None:
+        raise NotImplementedError
+
+    for release in (with_default, variadic, print, recorder.close, recorder.close_async):
+        Lifecycle.make(recorder.open, release)

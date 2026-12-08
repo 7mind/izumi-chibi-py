@@ -935,3 +935,32 @@ def test_nothing_is_checked_about_the_type_of_a_component() -> None:
 def test_the_dsl_objects_expose_only_their_methods() -> None:
     public = {name for name, _ in inspect.getmembers(MakeDSL) if not name.startswith("_")}
     assert public == {"named", "tagged", "aliased", "annotated", "using"}
+
+
+# ---- corrections after the review ----
+
+
+def test_a_name_that_is_not_a_string_is_refused_by_every_method_that_takes_one() -> None:
+    module = ModuleDef()
+    not_a_name = untyped(3)
+    calls: list[Callable[[], object]] = [
+        lambda: module.make(Database).named(not_a_name),
+        lambda: module.make(Postgres).aliased(Database, not_a_name),
+        lambda: module.make(Database).using().ref(Postgres, not_a_name),
+        lambda: module.many(Plugin).named(not_a_name),
+        lambda: module.many(Plugin).ref(AuditPlugin, not_a_name),
+        lambda: module.many(Plugin).weak(AuditPlugin, not_a_name),
+        lambda: module.modify(Database).named(not_a_name),
+        lambda: module.make_subcontext(Session).named(not_a_name),
+        lambda: module.make_subcontext(Session).local_dependency(str, not_a_name),
+    ]
+    for call in calls:
+        error = refused(call)
+        assert error.problems == ("the name of a key is a str, not 3",)
+        assert error.key is not None
+    error = refused(lambda: module.make(Database).named(untyped(None)))
+    assert error.problems == ("the name of a key is a str, not None",)
+    error = refused(lambda: Functoid.of(Postgres).annotate_arg("url", not_a_name))
+    assert error.problems == ("the name of a key is a str, not 3",)
+    error = refused(lambda: module.make(as_type(Annotated[Database, Id(not_a_name)])))
+    assert error.problems == ("the value of an Id is a str, not 3",)

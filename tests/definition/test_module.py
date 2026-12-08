@@ -492,3 +492,76 @@ def test_composition_follows_its_laws_and_never_changes_its_operands() -> None:
             assert module.bindings is bindings and (step % 50 or str(module) == text), step
         if len(pool) > 60:
             del pool[1:21]
+
+
+# ---- corrections after the review ----
+
+
+def test_a_binding_takes_snapshots_of_its_containers() -> None:
+    tags: set[Axis] = {Repo.Prod}
+    annotations = ["x"]
+    one = Binding(
+        key("a"),
+        BindingKind.MAKE,
+        untyped(tags),
+        ValueImpl(1),
+        Origin(FILE, 1),
+        untyped(annotations),
+    )
+    tags.add(Mode.Test)
+    annotations.append("y")
+    assert one.tags == frozenset({Repo.Prod}) and isinstance(one.tags, frozenset)
+    assert one.annotations == ("x",) and isinstance(one.annotations, tuple)
+    hash(one.tags)
+
+
+def test_a_subcontext_implementation_takes_a_snapshot_of_its_local_keys() -> None:
+    local_keys = [key("l")]
+    implementation = SubcontextImpl(Module.empty(), untyped(local_keys), key("r"))
+    local_keys.append(key("m"))
+    assert implementation.local_keys == (key("l"),)
+    assert isinstance(implementation.local_keys, tuple)
+
+
+def test_a_weak_reference_outside_an_element_of_a_set_is_refused() -> None:
+    weak = RefImpl(key("target"), True)
+    for kind in (BindingKind.MAKE, BindingKind.MODIFY):
+        with pytest.raises(DefinitionError) as raised:
+            Module((binding(kind, "a", line=9, implementation=weak),))
+        assert raised.value.problems == (
+            "app/definitions.py:9: binding of int@a: a weak reference is only an element of a set",
+        )
+    Module((binding(BindingKind.SET, "s"), binding(BindingKind.ELEMENT, "s", implementation=weak)))
+
+
+class BrokenBuilder:
+    def freeze(self) -> object:
+        return "nope"
+
+
+def test_a_builder_whose_freeze_gives_no_module_is_refused_at_the_call() -> None:
+    broken = untyped(BrokenBuilder())
+    calls = [
+        lambda: Module.of(broken),
+        lambda: Module.empty() + broken,
+        lambda: Module.empty().overridden_by(broken),
+        lambda: ModuleDef().include(broken),
+        lambda: ModuleDef().make_subcontext(int).with_submodule(broken),
+    ]
+    for call in calls:
+        with pytest.raises(DefinitionError) as raised:
+            call()
+        assert "freeze() of " in raised.value.problems[0]
+        assert "returned 'nope', which is not a Module" in raised.value.problems[0]
+        assert raised.value.origin is not None and raised.value.origin.file == __file__
+
+
+def test_a_forged_kind_or_implementation_fails_at_once() -> None:
+    forged_implementation = Binding(
+        key("a"), BindingKind.MAKE, frozenset(), untyped("forged"), Origin(FILE, 1), ()
+    )
+    with pytest.raises(AssertionError):
+        str(forged_implementation)
+    forged_kind = Binding(key("a"), untyped("make"), frozenset(), ValueImpl(1), Origin(FILE, 1), ())
+    with pytest.raises(AssertionError):
+        Module((forged_kind,))
