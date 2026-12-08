@@ -7,10 +7,32 @@ Run: uv run python scripts.py <command>
 
 import subprocess
 import sys
+import tarfile
+import tempfile
+import zipfile
 from collections.abc import Callable
+from pathlib import Path
 
 # The interpreters that the package supports; `matrix` runs the tests on each of them.
 SUPPORTED_PYTHONS = ("3.12", "3.13", "3.14")
+
+# What a source distribution may hold, as paths below its top directory. Anything else in it is a
+# file of the checkout that was packed by accident.
+SDIST_ALLOWED = (
+    "src/",
+    "tests/",
+    "docs/",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+    "PKG-INFO",
+    ".gitignore",
+)
+# What must not be in a source distribution although its directory is allowed.
+SDIST_FORBIDDEN = ("docs/drafts/",)
+# What a wheel must hold besides its metadata directory.
+WHEEL_PACKAGE = "izumi/"
+WHEEL_REQUIRED = "izumi/distage/py.typed"
 
 
 def run_command(cmd: list[str], description: str) -> bool:
@@ -84,6 +106,55 @@ def run_typecheck() -> int:
     )
 
 
+def unexpected_sdist_members(names: list[str]) -> list[str]:
+    """Return the members of a source distribution that it should not hold."""
+    unexpected: list[str] = []
+    for name in names:
+        _, _, path = name.partition("/")
+        if not path:
+            continue
+        allowed = any(path == entry or path.startswith(entry) for entry in SDIST_ALLOWED)
+        forbidden = any(path.startswith(entry) for entry in SDIST_FORBIDDEN)
+        if forbidden or not allowed:
+            unexpected.append(name)
+    return unexpected
+
+
+def unexpected_wheel_members(names: list[str]) -> list[str]:
+    """Return the members of a wheel that are neither the package nor its metadata."""
+    return [
+        name for name in names if not name.startswith(WHEEL_PACKAGE) and ".dist-info/" not in name
+    ]
+
+
+def run_dist() -> int:
+    """Build the distributions into a temporary directory and check what they hold."""
+    with tempfile.TemporaryDirectory() as out:
+        if not run_command(["uv", "build", "--out-dir", out], "build"):
+            return 1
+        sdists = list(Path(out).glob("*.tar.gz"))
+        wheels = list(Path(out).glob("*.whl"))
+        if len(sdists) != 1 or len(wheels) != 1:
+            print(f"FAILED: expected one sdist and one wheel, found {sdists} and {wheels}")
+            return 1
+        with tarfile.open(sdists[0]) as archive:
+            sdist_names = archive.getnames()
+        with zipfile.ZipFile(wheels[0]) as archive:
+            wheel_names = archive.namelist()
+    problems = [f"the sdist holds {name}" for name in unexpected_sdist_members(sdist_names)]
+    problems += [f"the wheel holds {name}" for name in unexpected_wheel_members(wheel_names)]
+    if WHEEL_REQUIRED not in wheel_names:
+        problems.append(f"the wheel lacks {WHEEL_REQUIRED}")
+    for problem in problems:
+        print(f"FAILED: {problem}")
+    if problems:
+        return 1
+    print(
+        f"passed: distributions ({len(sdist_names)} files in the sdist, {len(wheel_names)} in the wheel)"
+    )
+    return 0
+
+
 def check_all() -> int:
     """Run every check."""
     checks: list[tuple[str, Callable[[], int]]] = [
@@ -103,6 +174,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "matrix": run_matrix,
     "lint": run_lint,
     "typecheck": run_typecheck,
+    "dist": run_dist,
     "check": check_all,
 }
 
