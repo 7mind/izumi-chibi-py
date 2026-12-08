@@ -129,6 +129,7 @@ def _exclusion_problems(exclude: Sequence[Sequence[Axis]]) -> list[str]:
 def verify(
     input: PlannerInput,
     outside: Outside,
+    provided: frozenset[DIKey[object]],
     exclude: Sequence[Sequence[Axis]],
     budget: int,
     allow_unused: bool,
@@ -136,7 +137,8 @@ def verify(
     """
     Decide whether planning the roots of `input` succeeds under every permitted complete
     activation; see `Injector.verify`, which this implements. `outside` tells which keys the
-    surroundings provide and `budget` is positive.
+    parent locator has, `provided` are the keys that the caller declares as supplied, and `budget`
+    is positive.
     """
     assert budget > 0, f"the budget is not positive: {budget}"
     problems = _exclusion_problems(exclude)
@@ -152,7 +154,11 @@ def verify(
             *(choice for conjunction in excluded for choice in conjunction),
         ),
     )
-    translation = translate(input.module, input.roots, None, space, outside)
+
+    def supplied(key: DIKey[object]) -> bool:
+        return key in provided or outside(key)
+
+    translation = translate(input.module, input.roots, None, space, supplied)
     # the activation of the input restricts: on its axes, every other choice is forbidden
     restricted = [
         (space.point(other),)
@@ -213,12 +219,3 @@ def _counterexample_issue(translation: Translation, finding: solver.Finding) -> 
     raise AssertionError(
         f"planning under the counterexample {finding.example} does not report {found}"
     )
-
-
-def provided_by(outside: Outside, provided: frozenset[DIKey[object]]) -> Outside:
-    """The surroundings that provide the given keys besides what `outside` provides."""
-
-    def has(key: DIKey[object]) -> bool:
-        return key in provided or outside(key)
-
-    return has

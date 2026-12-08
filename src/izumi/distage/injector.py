@@ -11,7 +11,7 @@ from izumi.distage.keys import DIKey, key_of
 from izumi.distage.locator import Locator
 from izumi.distage.plan import Plan
 from izumi.distage.planner_input import PlannerInput
-from izumi.distage.verify import Report, provided_by, verify
+from izumi.distage.verify import Report, verify
 
 
 class Injector:
@@ -95,7 +95,8 @@ class Injector:
         declared = frozenset(key if isinstance(key, DIKey) else key_of(key) for key in provided)
         return verify(
             input,
-            provided_by(self._outside(), declared),
+            self._outside(),
+            declared,
             exclude,
             DEFAULT_BUDGET if budget is None else budget,
             allow_unused,
