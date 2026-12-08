@@ -277,6 +277,26 @@ def payments_check(gateway: HttpGateway) -> HealthCheck:
     return HealthCheck("payments", gateway.ping)
 
 
+def run_checks(checks: set[HealthCheck]) -> dict[str, Exception | None]:
+    """Run health checks, sorted by name, and return for each what it raised, if anything."""
+    results: dict[str, Exception | None] = {}
+    for check in sorted(checks, key=lambda check: check.name):
+        try:
+            check.check()
+        except Exception as failure:
+            results[check.name] = failure
+        else:
+            results[check.name] = None
+    return results
+
+
+def health_report(results: dict[str, Exception | None]) -> str:
+    """Render the results of health checks, one per line."""
+    return "".join(
+        f"{name}: {'ok' if failure is None else failure}\n" for name, failure in results.items()
+    )
+
+
 # ---- requests ----
 
 

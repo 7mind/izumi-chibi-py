@@ -26,6 +26,7 @@ from examples.shop.shop import (
     make_receipt,
     payments_check,
     repository_check,
+    run_checks,
     temp_data_dir,
 )
 from izumi.distage import (
@@ -73,15 +74,7 @@ class Server:
 
     def health(self) -> dict[str, Exception | None]:
         """Run the health checks that this assembly of the application has."""
-        results: dict[str, Exception | None] = {}
-        for check in sorted(self._checks, key=lambda check: check.name):
-            try:
-                check.check()
-            except Exception as failure:
-                results[check.name] = failure
-            else:
-                results[check.name] = None
-        return results
+        return run_checks(self._checks)
 
 
 class Storage(ModuleDef):

@@ -6,12 +6,7 @@ test; every assembly verified; and a broken variant found with its counterexampl
 from __future__ import annotations
 
 import logging
-import threading
-import urllib.parse
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -41,6 +36,7 @@ from izumi.distage import (
     ProvisioningError,
     Roots,
 )
+from tests.docs.shop_support import payment_service
 
 NOON = datetime(2026, 12, 6, 12, 0, 0, tzinfo=UTC)
 ALICE = Request("req-1", Order("o-1", "alice", 100))
@@ -54,42 +50,6 @@ def settings(**named: str) -> ModuleDef:
     for name, value in named.items():
         module.make(str).named(name.replace("_", "-")).using().value(value)
     return module
-
-
-class Payments(BaseHTTPRequestHandler):
-    """A payment service for one test."""
-
-    def do_POST(self) -> None:
-        length = int(self.headers["Content-Length"])
-        form = urllib.parse.parse_qs(self.rfile.read(length).decode("utf-8"))
-        self._answer(f"pay-{form['customer'][0]}-{form['amount'][0]}")
-
-    def do_GET(self) -> None:
-        self._answer("ok")
-
-    def _answer(self, text: str) -> None:
-        body = text.encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, format: str, *args: object) -> None:
-        del format, args  # the test is not interested in the access log
-
-
-@contextmanager
-def payment_service() -> Iterator[str]:
-    """Run a payment service on a free local port and give its URL."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Payments)
-    thread = threading.Thread(target=server.serve_forever)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}"
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
 
 
 def messages(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -115,9 +75,9 @@ def test_the_production_assembly(caplog: pytest.LogCaptureFixture) -> None:
             server.handle(Request("req-2", ALICE.order))
         assert server.health() == {"data directory": None, "payments": None, "repository": None}
 
-    with payment_service() as url:
+    with payment_service() as payments:
         activation = Activation(Repo.Prod, World.Real, Scene.Managed)
-        module = Module.of(App(), settings(payments_url=url))
+        module = Module.of(App(), settings(payments_url=payments.url))
         Injector().produce_run(PlannerInput([module], SERVER, activation), use)
 
     # the application created the directory and removed it when it was done
