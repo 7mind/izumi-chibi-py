@@ -8,8 +8,9 @@ together.
 from __future__ import annotations
 
 import enum
+import typing
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, assert_never
 
 from izumi.distage.axis import Axis, choices_problems, choices_string
 from izumi.distage.functoid import Functoid
@@ -85,6 +86,10 @@ class SubcontextImpl:
     local_keys: tuple[DIKey[object], ...]
     result: DIKey[object]
 
+    def __post_init__(self) -> None:
+        # a snapshot: a list that the caller keeps must not change the implementation later
+        object.__setattr__(self, "local_keys", tuple(self.local_keys))
+
 
 type Implementation = (
     ValueImpl | FunctoidImpl | ResourceImpl | RefImpl | FactoryImpl | SubcontextImpl
@@ -106,6 +111,8 @@ def _implementation_string(implementation: Implementation) -> str:
         case SubcontextImpl(_, local_keys, result):
             local = ", ".join(str(key) for key in local_keys)
             return f"subcontext of {result}" + (f" (local: {local})" if local else "")
+        case _:
+            assert_never(implementation)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -137,6 +144,9 @@ class Binding:
             f"a {self.kind} binding of {self.key} "
             f"{'has' if declares_set else 'lacks'} an implementation"
         )
+        # snapshots: a set or a list that the caller keeps must not change the binding later
+        object.__setattr__(self, "tags", frozenset(self.tags))
+        object.__setattr__(self, "annotations", tuple(self.annotations))
 
     def __str__(self) -> str:
         """Render the binding on one line: kind, key, ``{tags}``, what it does, ``(origin)``."""
@@ -168,7 +178,14 @@ def as_module(part: Module | ModuleBuilder) -> Module:
             origin=Origin.of_caller(),
             key=None,
         )
-    return part.freeze()
+    frozen = typing.cast(object, part.freeze())
+    if not isinstance(frozen, Module):
+        raise DefinitionError(
+            [f"freeze() of {part!r} returned {frozen!r}, which is not a Module"],
+            origin=Origin.of_caller(),
+            key=None,
+        )
+    return frozen
 
 
 def _located(binding: Binding, problem: str) -> str:
@@ -192,6 +209,11 @@ def _problems(bindings: tuple[Binding, ...]) -> list[str]:
                 collected.setdefault(binding.key, binding)
             case BindingKind.MODIFY:
                 modified.setdefault(binding.key, binding)
+            case _:
+                assert_never(binding.kind)
+        weak = isinstance(binding.implementation, RefImpl) and binding.implementation.weak
+        if weak and binding.kind is not BindingKind.ELEMENT:
+            problems.append(_located(binding, "a weak reference is only an element of a set"))
     for key, first in collected.items():
         if key in single:
             problems.append(
@@ -220,8 +242,9 @@ class Module:
     A module is immutable and valid by construction. A binding that is given several times is
     taken once, at its first position. Constructing a module, also through `of`, ``+`` and
     `overridden_by`, raises `DefinitionError` with every problem it finds: a key that is bound both
-    as a single component and as a set, a modification of a set, and a binding tagged with two
-    choices of one axis or with a choice of a faulty axis.
+    as a single component and as a set, a modification of a set, a weak reference that is not an
+    element of a set, and a binding tagged with two choices of one axis or with a choice of a
+    faulty axis.
 
     Two modules are equal iff they hold the same bindings in the same order.
     """

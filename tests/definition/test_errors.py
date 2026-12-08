@@ -1,6 +1,7 @@
 """The errors of the package: their hierarchy and their texts."""
 
 import dataclasses
+import pickle
 
 import pytest
 
@@ -253,3 +254,96 @@ def test_a_missing_instance_error_names_the_key() -> None:
     assert str(error) == "no instance of int@c"
     with pytest.raises(LookupError):
         raise error
+
+
+# ---- corrections after the review ----
+
+
+def test_an_issue_takes_snapshots_of_its_containers() -> None:
+    path, bindings, cycle = [A, C], [make("c", 1)], [C, B]
+    one = Issue(
+        IssueKind.DEPENDENCY_CYCLE, C, untyped(path), untyped(bindings), None, untyped(cycle)
+    )
+    path.append(B)
+    bindings.clear()
+    cycle.clear()
+    assert one.path == (A, C) and isinstance(one.path, tuple)
+    assert len(one.bindings) == 1 and isinstance(one.bindings, tuple)
+    assert one.cycle == (C, B) and isinstance(one.cycle, tuple)
+
+
+def test_a_forged_kind_of_an_issue_or_implementation_fails_at_once() -> None:
+    forged = Issue(untyped("forged"), C, (), (make("c", 1),), None, ())
+    with pytest.raises(AssertionError):
+        str(forged)
+    forged_binding = Binding(
+        C,
+        BindingKind.MAKE,
+        frozenset(),
+        untyped("forged"),
+        Origin("/src/app/definitions.py", 1),
+        (),
+    )
+    with pytest.raises(AssertionError):
+        ProvisioningError(C, forged_binding, "boom", None)
+
+
+def roundtrip[E: BaseException](error: E) -> E:
+    copy = pickle.loads(pickle.dumps(error))
+    assert type(copy) is type(error)
+    assert isinstance(copy, type(error))
+    assert str(copy) == str(error)
+    assert repr(copy.args) == repr(error.args)
+    return copy
+
+
+def test_every_error_survives_pickling_with_its_type_message_and_attributes() -> None:
+    origin = Origin("/src/app/definitions.py", 3)
+
+    definition = roundtrip(DefinitionError(["first", "second"], origin=origin, key=A))
+    assert (definition.problems, definition.origin, definition.key) == (
+        ("first", "second"),
+        origin,
+        A,
+    )
+    bare = roundtrip(DefinitionError(["only"], origin=None, key=None))
+    assert (bare.problems, bare.origin, bare.key) == (("only",), None, None)
+
+    activation = roundtrip(ActivationError(["bad choice"], origin=origin, key=None))
+    assert (activation.problems, activation.origin) == (("bad choice",), origin)
+    assert str(activation) == "app/definitions.py:3: invalid activation: bad choice"
+
+    issues = (issue(IssueKind.MISSING_BINDING, path=(A, C)), issue(IssueKind.UNSET_AXIS, axis=Repo))
+    planning = roundtrip(PlanningError(Activation(Repo.Prod), [A, B], issues))
+    assert planning.activation == Activation(Repo.Prod)
+    assert planning.roots == (A, B) and planning.issues == issues
+
+    cleanup = ReleaseError("release failed", [ValueError("x"), KeyError("y")])
+    released = roundtrip(cleanup)
+    assert [repr(failure) for failure in released.exceptions] == [
+        "ValueError('x')",
+        "KeyError('y')",
+    ]
+    assert released.message == "release failed"
+
+    provisioning = roundtrip(ProvisioningError(C, None, "boom", cleanup))
+    assert provisioning.key == C and provisioning.binding is None
+    assert isinstance(provisioning.cleanup, ReleaseError)
+    assert str(provisioning.cleanup) == str(cleanup)
+
+    missing = roundtrip(MissingInstanceError(C))
+    assert missing.key == C
+
+    for plain in (
+        DistageError("base"),
+        LocatorClosedError("closed"),
+        FactoryArgumentError("arguments"),
+        SubcontextError("local"),
+    ):
+        roundtrip(plain)
+
+
+def test_notes_of_an_error_survive_pickling() -> None:
+    error = DefinitionError(["wrong"], origin=None, key=None)
+    error.add_note("while reading the module")
+    assert roundtrip(error).__notes__ == ["while reading the module"]
