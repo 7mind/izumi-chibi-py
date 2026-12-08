@@ -16,6 +16,9 @@ from pathlib import Path
 # The interpreters that the package supports; `matrix` runs the tests on each of them.
 SUPPORTED_PYTHONS = ("3.12", "3.13", "3.14")
 
+# What mypy checks.
+TYPECHECKED = ("src", "tests", "tools")
+
 # What a source distribution may hold, as paths below its top directory. Anything else in it is a
 # file of the checkout that was packed by accident.
 SDIST_ALLOWED = (
@@ -84,8 +87,8 @@ def run_lint() -> int:
 
 
 def run_typecheck() -> int:
-    """Run mypy on the sources and the tests for the oldest and the newest supported Python, and
-    pyright on the sources.
+    """Run mypy on the sources, the tests and the tools for the oldest and the newest supported
+    Python, and pyright on the sources.
 
     What a checker infers depends on the Python it targets: from 3.13 on, for example, a frozen
     dataclass gets a __replace__ method that makes its type parameters invariant.
@@ -94,11 +97,11 @@ def run_typecheck() -> int:
     return run_all(
         [
             (
-                ["uv", "run", "mypy", "--python-version", oldest, "src", "tests"],
+                ["uv", "run", "mypy", "--python-version", oldest, *TYPECHECKED],
                 f"mypy for Python {oldest}",
             ),
             (
-                ["uv", "run", "mypy", "--python-version", newest, "src", "tests"],
+                ["uv", "run", "mypy", "--python-version", newest, *TYPECHECKED],
                 f"mypy for Python {newest}",
             ),
             (["uv", "run", "pyright"], "pyright"),
@@ -155,6 +158,11 @@ def run_dist() -> int:
     return 0
 
 
+def run_mutants() -> int:
+    """Check that the tests notice every mutant of the fixed list; see tools/mutate/README.md."""
+    return run_all([(["uv", "run", "python", "-m", "tools.mutate"], "mutants")])
+
+
 def check_all() -> int:
     """Run every check."""
     checks: list[tuple[str, Callable[[], int]]] = [
@@ -175,6 +183,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "lint": run_lint,
     "typecheck": run_typecheck,
     "dist": run_dist,
+    "mutants": run_mutants,
     "check": check_all,
 }
 
