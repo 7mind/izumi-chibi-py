@@ -27,6 +27,7 @@ from izumi.distage.functoid import Functoid, Param, Passing
 from izumi.distage.injector import Injector
 from izumi.distage.keys import DIKey, Id
 from izumi.distage.lifecycle import Lifecycle
+from izumi.distage.locator import Locator
 from izumi.distage.origin import Origin
 from izumi.distage.plan import Plan, Step, StepKind
 from izumi.distage.planner_input import PlannerInput
@@ -51,6 +52,7 @@ __all__ = [
     "Issue",
     "IssueKind",
     "Lifecycle",
+    "Locator",
     "LocatorClosedError",
     "MissingInstanceError",
     "Module",
