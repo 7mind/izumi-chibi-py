@@ -96,7 +96,12 @@ type Implementation = (
 )
 
 
-def _implementation_string(implementation: Implementation) -> str:
+def implementation_string(implementation: Implementation) -> str:
+    """
+    Render what a binding does, as ``str(Binding)`` and the text of a plan show it: ``value``, the
+    functoid with its parameters, ``resource ...``, ``ref Key``, ``factory ...`` or
+    ``subcontext of Key``.
+    """
     match implementation:
         case ValueImpl():
             return "value"
@@ -154,7 +159,7 @@ class Binding:
         if self.tags:
             parts.append("{" + choices_string(self.tags) + "}")
         if self.implementation is not None:
-            parts.append(":= " + _implementation_string(self.implementation))
+            parts.append(":= " + implementation_string(self.implementation))
         parts.append(f"({self.origin})")
         return " ".join(parts)
 

@@ -24,12 +24,15 @@ from izumi.distage.errors import (
 )
 from izumi.distage.factory import Factory
 from izumi.distage.functoid import Functoid, Param, Passing
+from izumi.distage.injector import Injector
 from izumi.distage.keys import DIKey, Id
 from izumi.distage.lifecycle import Lifecycle
 from izumi.distage.origin import Origin
+from izumi.distage.plan import Plan, Step, StepKind
 from izumi.distage.planner_input import PlannerInput
 from izumi.distage.roots import Roots
 from izumi.distage.subcontext import Subcontext
+from izumi.distage.verify import Report, VerificationError
 
 __all__ = [
     "Activation",
@@ -44,6 +47,7 @@ __all__ = [
     "FactoryArgumentError",
     "Functoid",
     "Id",
+    "Injector",
     "Issue",
     "IssueKind",
     "Lifecycle",
@@ -54,12 +58,17 @@ __all__ = [
     "Origin",
     "Param",
     "Passing",
+    "Plan",
     "PlannerInput",
     "PlanningError",
     "ProvisioningError",
     "ReleaseError",
+    "Report",
     "Roots",
     "StandardAxis",
+    "Step",
+    "StepKind",
     "Subcontext",
     "SubcontextError",
+    "VerificationError",
 ]
