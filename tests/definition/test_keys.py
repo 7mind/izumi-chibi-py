@@ -207,6 +207,11 @@ def test_a_new_type_is_a_key_of_its_own() -> None:
     assert str(key_of(UserId)) == "UserId"
 
 
+def test_a_class_that_is_its_own_origin_is_a_key_like_any_class() -> None:
+    assert str(key_of(typing.Generic)) == "Generic"
+    assert key_of(typing.Generic) == key_of(typing.Generic)
+
+
 def test_a_literal_form_is_taken_as_it_is() -> None:
     assert key_of(Literal["a"]) == key_of(Literal["a"])
     assert key_of(Literal["a"]) != key_of(Literal["b"])

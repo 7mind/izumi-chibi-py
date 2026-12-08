@@ -1,5 +1,6 @@
 """Functoids: what is read from a callable, what is refused, and how a functoid is called."""
 
+import abc
 import asyncio
 import dataclasses
 import functools
@@ -8,7 +9,7 @@ import sys
 import types
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 import pytest
 
@@ -162,6 +163,55 @@ def test_the_first_parameter_of_a_constructor_need_not_be_called_self() -> None:
     assert shapes(Functoid.of(Service)) == [required("a", A_KEY)]
 
 
+def test_the_call_of_a_metaclass_counts_if_it_names_parameters() -> None:
+    class Registering(type):
+        def __call__(cls, a: A) -> object:
+            return ("registered", super().__call__(), a)
+
+    class Tracing(type):
+        def __call__(cls, *args: object, **kwargs: object) -> object:
+            return super().__call__(*args, **kwargs)
+
+    class Registered(metaclass=Registering):
+        pass
+
+    class Traced(metaclass=Tracing):
+        def __init__(self, b: B) -> None:
+            self.b = b
+
+    a, b = A(), B()
+    assert shapes(Functoid.of(Registered)) == [required("a", A_KEY)]
+    assert untyped(Functoid.of(Registered).call({"a": a}))[2] is a
+    assert shapes(Functoid.of(Traced)) == [required("b", B_KEY)]
+    assert untyped(Functoid.of(Traced).call({"b": b})).b is b
+
+
+def test_a_class_that_cannot_be_constructed_is_refused() -> None:
+    class Abstract(abc.ABC):
+        @abc.abstractmethod
+        def run(self) -> None: ...
+
+    class Interface(Protocol):
+        def run(self) -> None: ...
+
+    class Concrete(Abstract, Interface):
+        def run(self) -> None:
+            pass
+
+    for cls in (Abstract, Interface):
+        error = refusal(cls)
+        assert error.problems == (
+            f"{callable_name(cls)} is an abstract class or a protocol and cannot be constructed: "
+            "bind a class that implements it",
+        )
+    assert Functoid.of(Concrete).params == ()
+    assert isinstance(Functoid.of(Concrete).call({}), Concrete)
+
+
+def test_an_enum_class_is_refused_for_its_unannotated_parameters() -> None:
+    assert "the parameter 'value' has no annotation" in str(refusal(Passing))
+
+
 def test_a_parameterised_generic_class_is_read_as_the_class() -> None:
     class Box[T]:
         def __init__(self, a: A) -> None:
@@ -293,6 +343,31 @@ def test_a_decorated_function_is_read_through_its_wrapper() -> None:
     functoid = Functoid.of(make)
     assert shapes(functoid) == [required("a", A_KEY)]
     assert functoid.name.endswith(".make")
+
+
+def test_an_object_that_wraps_a_function_is_read_through_what_it_wraps() -> None:
+    @functools.cache
+    def cached(a: A, b: B | None = None) -> tuple[A, B | None]:
+        return (a, b)
+
+    class Traced:
+        def __init__(self, fn: Callable[..., object]) -> None:
+            functools.update_wrapper(self, fn)
+            self.fn = fn
+
+        def __call__(self, *args: object, **kwargs: object) -> object:
+            return self.fn(*args, **kwargs)
+
+    a = A()
+    for fn in (cached, Traced(three), functools.partial(Traced(three), c=C())):
+        functoid = Functoid.of(fn)
+        assert shapes(functoid)[0] == required("a", A_KEY), fn
+        assert functoid.name == callable_name(fn)
+    assert Functoid.of(cached).name.endswith(".cached")
+    assert Functoid.of(cached).call({"a": a}) == (a, None)
+    assert Functoid.of(Traced(three)).name == f"{MODULE}.three"
+    origin = Functoid.of(Traced(three)).origin
+    assert origin is not None and origin.file == __file__
 
 
 # ---- names and origins ----

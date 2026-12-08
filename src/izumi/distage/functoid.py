@@ -51,6 +51,10 @@ T_co = TypeVar("T_co", covariant=True)
 
 _INIT = "__init__"
 _NEW = "__new__"
+_CALL = "__call__"
+# The attribute by which `typing` marks a protocol class itself, as distinct from the classes that
+# implement it; `typing.is_protocol` reads it from Python 3.13 on.
+_PROTOCOL_MARK = "_is_protocol"
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
 _ADDED_DEPENDENCY_PREFIX = "+"
 
@@ -128,14 +132,26 @@ def _shape_of_class(cls: type) -> _Shape:
     """
     A class is called through `__init__`, or through `__new__` when it has no `__init__` of its
     own. `inspect.signature` of the class is not asked: it prefers `__new__`, and a `__new__` that
-    passes everything on would hide the parameters of `__init__`.
+    passes everything on would hide the parameters of `__init__`. For the same reason the
+    `__call__` of a metaclass counts only if it names parameters of its own.
     """
+    if inspect.isabstract(cls) or getattr(cls, _PROTOCOL_MARK, False) is True:
+        raise DefinitionError(
+            [
+                f"{_name_of(cls)} is an abstract class or a protocol and cannot be constructed: "
+                "bind a class that implements it"
+            ],
+            origin=Origin.of_caller(),
+            key=None,
+        )
     init: object = getattr(cls, _INIT)
     new: object = getattr(cls, _NEW)
-    for constructor in (init, new):
+    for constructor in (getattr(type(cls), _CALL), init, new):
         if inspect.isfunction(constructor):
             parameters = _without_receiver(_read_parameters(constructor, cls))
-            return _Shape(tuple(parameters), constructor, cls)
+            passes_everything_on = all(parameter.kind in _VARIADIC for parameter in parameters)
+            if constructor is init or constructor is new or not passes_everything_on:
+                return _Shape(tuple(parameters), constructor, cls)
     if init is getattr(object, _INIT) and new is getattr(object, _NEW):
         return _Shape((), None, cls)
     # The constructor is not written in Python: only the interpreter knows how the class is called.
@@ -176,12 +192,17 @@ def _shape(fn: object) -> _Shape:
     if isinstance(origin, type):
         # a parameterised generic class, such as Box[int]: it is called as the class is
         return _shape_of_class(origin)
+    described = _described(fn)
     if isinstance(fn, types.MethodType):
-        return _Shape(tuple(_read_parameters(fn, fn.__func__)), fn.__func__, fn.__func__)
+        return _Shape(tuple(_read_parameters(fn, described)), fn.__func__, described)
     if inspect.isroutine(fn):
-        return _Shape(tuple(_read_parameters(fn, fn)), fn, fn)
-    # an object with __call__
-    return _Shape(tuple(_read_parameters(fn, type(fn))), type(fn).__call__, type(fn))
+        return _Shape(tuple(_read_parameters(fn, described)), fn, described)
+    wrapped = inspect.unwrap(fn)
+    if wrapped is not fn:
+        # an object that wraps a callable, as functools.cache makes one: the signature is read
+        # through it, and the annotations are those of what it wraps
+        return _Shape(tuple(_read_parameters(fn, described)), _shape(wrapped).owner, described)
+    return _Shape(tuple(_read_parameters(fn, described)), type(fn).__call__, described)
 
 
 def _described(fn: object) -> object:
@@ -194,7 +215,10 @@ def _described(fn: object) -> object:
     if isinstance(target, type) or inspect.isroutine(target):
         return target
     origin = typing.get_origin(target)
-    return origin if isinstance(origin, type) else type(target)
+    if isinstance(origin, type):
+        return origin
+    wrapped = inspect.unwrap(target) if callable(target) else target
+    return _described(wrapped) if wrapped is not target else type(target)
 
 
 def callable_name(fn: object) -> str:
@@ -448,11 +472,13 @@ class Functoid(Generic[T_co]):
         - a parameter of type ``X | None`` or with a default is optional;
         - positional-only parameters are passed by position, all others by name;
         - the first parameter of a method or of a constructor is not a parameter here. A class is
-          read through ``__init__``, or through ``__new__`` when it has no ``__init__`` of its own.
+          read through ``__init__``, or through ``__new__`` when it has no ``__init__`` of its own;
+          the ``__call__`` of its metaclass comes first if it names parameters.
 
         Raises `DefinitionError`, naming the callable and the parameter, for a parameter without
         an annotation, with one that cannot be resolved, or with one that is not a key; for a
-        callable whose signature cannot be read; and for a generator function, which is a resource
+        callable whose signature cannot be read; for an abstract class or a protocol, which cannot
+        be constructed; and for a generator function, which is a resource
         (`Lifecycle.from_generator`).
         """
         _refuse_generator(fn)

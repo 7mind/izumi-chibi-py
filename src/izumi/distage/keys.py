@@ -78,6 +78,12 @@ class _Refused(Exception):
     """Why a type form is not a key."""
 
 
+def _origin(form: object) -> object | None:
+    """`typing.get_origin`, except that a form which is its own origin, as `Generic` is, has none."""
+    origin: object | None = typing.get_origin(form)
+    return None if origin is form else origin
+
+
 def is_union(form: object) -> bool:
     """Report whether a type form is a union, in either spelling."""
     origin = typing.get_origin(form)
@@ -124,7 +130,7 @@ def _render(form: object, qualified: bool) -> str:
         return "Annotated[" + ", ".join(rendered) + "]"
     if is_union(form):
         return " | ".join(_render(member, qualified) for member in typing.get_args(form))
-    origin = typing.get_origin(form)
+    origin = _origin(form)
     if origin is None:
         return _class_name(form, qualified) if isinstance(form, type) else repr(form)
     if not isinstance(origin, type | TypeAliasType):
@@ -203,7 +209,7 @@ def _normalise_argument(argument: object, expanding: _Expanding) -> object:
         return functools.reduce(
             operator.or_, (_normalise_argument(member, expanding) for member in members)
         )
-    origin = typing.get_origin(argument)
+    origin = _origin(argument)
     if origin is None:
         return argument
     return _rebuild(argument, origin, expanding)
@@ -243,7 +249,7 @@ def _normalise(tpe: object) -> tuple[object, str | None]:
         )
     if isinstance(form, TypeVar | ParamSpec | TypeVarTuple):
         raise _Refused(f"the type variable {form.__name__} is not a key: it has no value")
-    origin = typing.get_origin(form)
+    origin = _origin(form)
     if origin is not None:
         form = _rebuild(form, origin, expanding)
     elif not isinstance(form, type | NewType):
