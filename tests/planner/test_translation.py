@@ -664,3 +664,44 @@ def test_planning_for_a_function_adds_its_parameters_to_the_roots() -> None:
         plan_for(nothing, Functoid.of(needs_metrics), nothing_outside)
     assert raised.value.roots == (key(Metrics),)
     assert [issue.key for issue in raised.value.issues] == [key(Metrics)]
+
+
+# ---- findings of the review ----
+
+
+def base(number: int | None = None) -> str:
+    raise ran(number)
+
+
+def with_number(current: str, number: int) -> str:
+    raise ran(current, number)
+
+
+def test_a_missing_binding_names_the_bindings_that_require_it() -> None:
+    # the definition can do without the number, the modification cannot
+    module = ModuleDef()
+    module.make(str).using().func(base)
+    module.modify(str).by(with_number)
+    (missing,) = issues_of(module, EMPTY, str)
+    assert missing.kind is IssueKind.MISSING_BINDING and missing.key == key(int)
+    assert [binding.kind for binding in missing.bindings] == [BindingKind.MODIFY]
+    assert "needed by:\n        modify str := " in str(missing)
+    (failure,) = Injector().verify(input_of(module, str)).failures
+    assert failure.issue == missing
+
+
+def optional_cycle(text: str | None = None) -> int:
+    raise ran(text)
+
+
+def required_cycle(number: int) -> str:
+    raise ran(number)
+
+
+def test_an_optional_edge_is_an_edge_of_a_cycle() -> None:
+    module = ModuleDef()
+    module.make(int).using().func(optional_cycle)
+    module.make(str).using().func(required_cycle)
+    (cycle,) = issues_of(module, EMPTY, str)
+    assert cycle.kind is IssueKind.DEPENDENCY_CYCLE
+    assert [binding.key for binding in cycle.bindings] == [key(str), key(int)]

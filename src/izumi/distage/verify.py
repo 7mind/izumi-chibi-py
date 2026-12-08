@@ -41,6 +41,11 @@ class Failure:
         return f"{self.issue}\n    under: {self.under}{more}\n    counterexample: {self.counterexample}"
 
 
+# What planning makes of a key that lies on a cycle: it has its bindings, or it passes the question
+# on to its fallback.
+_ON_A_CIRCLE = frozenset({solver.Status.BOUND, solver.Status.DELEGATED})
+
+
 def _plural(count: int, noun: str) -> str:
     return f"1 {noun}" if count == 1 else f"{count} {noun}s"
 
@@ -187,15 +192,15 @@ def verify(
         )
         for finding in verdict.findings
     )
-    # bindings that a failure names are not listed a second time
-    named = {binding for finding in verdict.findings for binding in finding.issue.bindings}
     # One module can serve several subcontexts, and then a binding is in the problem several
-    # times: it is unused if it is selected in none of them.
+    # times. It is unused if it is selected in none of them, and it is not listed a second time
+    # if a failure names it, in whichever of them.
+    named = {binding for failure in failures for binding in failure.issue.bindings}
     used = {slots[binding].binding for binding, selected in enumerate(verdict.used) if selected}
     unused = dict.fromkeys(
-        slots[binding].binding
-        for binding in verdict.unused
-        if binding not in named and slots[binding].binding not in used
+        binding
+        for binding in (slots[at].binding for at in verdict.unused)
+        if binding not in named and binding not in used
     )
     return Report(
         failures=failures,
@@ -213,14 +218,29 @@ def _counterexample_issue(translation: Translation, finding: solver.Finding) -> 
     """
     solution = translation.compiled.solve(finding.example)
     found = finding.issue
+    if found.kind is solver.IssueKind.CYCLE:
+        # Planning may close the same circle at another key: then the issue is the one of
+        # planning. It may also close other circles only, since it reports one circle per edge
+        # that leads back and not every circle: then the circle of the finding is described as
+        # it lies in that solution, which selects every edge of it.
+        for issue in solution.issues:
+            if issue.kind is found.kind and _same_circle(issue.cycle, found.cycle):
+                return translation.issue(solution, issue)
+        assert all(solution.status[key] in _ON_A_CIRCLE for key in found.cycle), (
+            f"planning under the counterexample {finding.example} does not reach {found}"
+        )
+        return translation.issue(solution, found)
     for issue in solution.issues:
-        if issue.kind is not found.kind:
-            continue
-        # planning may close the same circle at another key, or meet another circle first
-        if issue.kind is solver.IssueKind.CYCLE or (
-            issue.key == found.key and issue.bindings == found.bindings
-        ):
+        if (issue.kind, issue.key, issue.bindings) == (found.kind, found.key, found.bindings):
             return translation.issue(solution, issue)
     raise AssertionError(
         f"planning under the counterexample {finding.example} does not report {found}"
     )
+
+
+def _same_circle(circle: tuple[int, ...], other: tuple[int, ...]) -> bool:
+    """Whether two cycles are one circle of keys, entered at different keys."""
+    if len(circle) != len(other) or other[0] not in circle:
+        return False
+    at = circle.index(other[0])
+    return circle[at:] + circle[:at] == other

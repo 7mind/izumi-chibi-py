@@ -10,6 +10,7 @@ from izumi.distage import (
     Axis,
     Binding,
     DefinitionError,
+    DIKey,
     Injector,
     IssueKind,
     ModuleDef,
@@ -18,6 +19,7 @@ from izumi.distage import (
     Roots,
     VerificationError,
 )
+from izumi.distage.bindings import FunctoidImpl, RefImpl
 from izumi.distage.plan import Source
 from izumi.distage.verify import Failure, Report
 from tests.conformance.model import GenOptions, generate
@@ -38,6 +40,7 @@ from tests.planner.support import (
     needing,
     ran,
     s,
+    strings,
     tag_string,
 )
 from tests.planner.test_plans import Clashing
@@ -414,6 +417,33 @@ def permitted(
     )
 
 
+def needed_by(binding: Binding) -> set[DIKey[object]]:
+    """The keys that a binding of these modules asks for."""
+    implementation = binding.implementation
+    if isinstance(implementation, FunctoidImpl):
+        return set(implementation.functoid.dependencies())
+    assert isinstance(implementation, RefImpl), binding
+    return {implementation.target}
+
+
+def is_a_circle(failure: Failure) -> bool:
+    """
+    Whether the cycle of a failure is a circle of the bindings it names: every key of it has a
+    binding among them that the counterexample does not contradict and that asks for the next key.
+    """
+    issue = failure.issue
+    circle = issue.cycle
+    return issue.key == circle[0] == issue.path[-1] and all(
+        any(
+            binding.key == source
+            and binding.tags <= failure.counterexample.choices
+            and circle[(at + 1) % len(circle)] in needed_by(binding)
+            for binding in issue.bindings
+        )
+        for at, source in enumerate(circle)
+    )
+
+
 # Go: TestVerifyAgainstPlanning.
 def test_verification_agrees_with_planning_under_every_permitted_activation() -> None:
     """
@@ -427,7 +457,7 @@ def test_verification_agrees_with_planning_under_every_permitted_activation() ->
     injector = Injector()
     calls = Calls()
     failing = with_exclusions = counterexamples = unused = optional_roots = restricted = 0
-    absent = weak = cycles = 0
+    absent = weak = cycles = elsewhere = 0
     for at in range(MODELS):
         model = generate(
             rng, f"m{at}", GenOptions(sets=True, mutators=True, max_keys=7, max_axes=3)
@@ -485,10 +515,17 @@ def test_verification_agrees_with_planning_under_every_permitted_activation() ->
             )
             with pytest.raises(PlanningError) as raised:
                 injector.plan(given.with_activation(failure.counterexample))
-            assert failure.issue in raised.value.issues, (
-                f"model {at}: under {failure.counterexample} planning reports\n"
-                f"{raised.value}\nand not\n{failure}"
-            )
+            if failure.issue not in raised.value.issues:
+                # planning reports one circle per edge that leads back, not every circle: the
+                # failure is then a circle of its own, of bindings that the counterexample permits
+                elsewhere += 1
+                planned_kinds = {issue.kind for issue in raised.value.issues}
+                assert failure.issue.kind is IssueKind.DEPENDENCY_CYCLE, (
+                    f"model {at}: under {failure.counterexample} planning reports\n"
+                    f"{raised.value}\nand not\n{failure}"
+                )
+                assert IssueKind.DEPENDENCY_CYCLE in planned_kinds
+                assert is_a_circle(failure), f"model {at}:\n{failure}"
         for binding in report.unused:
             unused += 1
             assert binding not in in_plans, (
@@ -502,3 +539,81 @@ def test_verification_agrees_with_planning_under_every_permitted_activation() ->
     # optional parameters without a component, weak references that are members, and cycles,
     # which in these modules only weak references close
     assert absent >= 50 and weak >= 100 and cycles >= 50
+    # cycles that planning under the counterexample closes at other keys only
+    assert elsewhere >= 5
+
+
+# ---- findings of the review ----
+
+
+def loop_int(n: int) -> int:
+    raise ran(n)
+
+
+def loop_str(text: str) -> str:
+    raise ran(text)
+
+
+def test_every_cycle_is_reported_as_itself() -> None:
+    # a cycle of str under every activation, and a cycle of int under prod only
+    module = ModuleDef()
+    module.make(int).using().value(0)
+    module.make(int).tagged(Repo.Prod).using().func(loop_int)
+    module.make(str).using().func(loop_str)
+    report = Injector().verify(PlannerInput.target([module], int, str))
+    by_key = {failure.issue.key: failure for failure in report.failures}
+    assert set(by_key) == {key(int), key(str)} and len(report.failures) == 2
+    numbers, texts = by_key[key(int)], by_key[key(str)]
+    assert numbers.issue.cycle == (key(int),) and texts.issue.cycle == (key(str),)
+    assert str(numbers.under) == "repo:prod" and str(texts.under) == "(empty)"
+    assert [tag_string(binding) for binding in numbers.issue.bindings] == ["repo:prod"]
+    assert [binding.key for binding in texts.issue.bindings] == [key(str)]
+    # under dummy only the cycle of str is left
+    (only,) = (
+        Injector().verify(PlannerInput.target([module], int, str), exclude=[(Repo.Prod,)]).failures
+    )
+    assert only.issue.key == key(str)
+
+
+def test_a_cycle_that_planning_closes_elsewhere_is_reported_as_the_verifier_found_it() -> None:
+    # a -> b -> c -> a and b -> a: planning from a closes two circles, [a b c] and [a b]; from c
+    # it closes [c a b] and [a b]. Whatever the verifier finds, a failure names a circle of its
+    # own, with a binding for each of its edges.
+    module = strings("a:b", "b:c,a", "c:a")
+    for root in ("a", "b", "c"):
+        report = Injector().verify(input_of(module, s(root)))
+        assert report.failures
+        circles = set()
+        for failure in report.failures:
+            issue = failure.issue
+            assert issue.kind is IssueKind.DEPENDENCY_CYCLE and issue.key == issue.cycle[0]
+            assert issue.path[0] == s(root) and issue.path[-1] == issue.key
+            assert [binding.key for binding in issue.bindings] == list(issue.cycle)
+            circles.add(frozenset(issue.cycle))
+        assert len(circles) == len(report.failures)
+        assert circles <= {frozenset({s("a"), s("b"), s("c")}), frozenset({s("a"), s("b")})}
+
+
+def test_a_binding_that_a_failure_names_is_not_unused_in_another_subcontext() -> None:
+    shared = ModuleDef()
+    shared.make(int).using().value(0)
+    conflicting = ModuleDef()
+    conflicting.include(shared)
+    conflicting.make(int).using().value(1)
+    shadowing = ModuleDef()
+    shadowing.include(shared)
+    shadowing.make(int).tagged(Repo.Prod).using().value(2)
+    shadowing.make(int).tagged(Repo.Dummy).using().value(3)
+    module = ModuleDef()
+    module.make_subcontext(int).named("conflicting").with_submodule(conflicting)
+    module.make_subcontext(int).named("shadowing").with_submodule(shadowing)
+    report = Injector().verify(PlannerInput([module]))
+    (failure,) = report.failures
+    assert failure.issue.kind is IssueKind.CONFLICTING_BINDINGS
+    assert report.unused == ()
+    # without the conflict the default is unused where it is shadowed, and nowhere selected
+    alone = ModuleDef()
+    alone.make_subcontext(int).named("shadowing").with_submodule(shadowing)
+    assert [tag_string(binding) for binding in Injector().verify(PlannerInput([alone])).unused] == [
+        ""
+    ]
