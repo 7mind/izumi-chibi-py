@@ -259,6 +259,41 @@ def test_all_roles_cancelled_while_a_service_starts_stops_those_that_run() -> No
     observed(scenario)
 
 
+def test_a_second_cancellation_does_not_keep_the_other_services_of_the_lot_from_stopping() -> None:
+    journal = Journal()
+
+    async def scenario() -> None:
+        up, waiting, never = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        class Stubborn(RoleService):
+            @typing.override
+            def start(self, args: cli.EntrypointArgs) -> Stop:
+                journal.add("start stubborn")
+                up.set()
+                return self.stop
+
+            async def stop(self) -> None:
+                journal.add("stop stubborn")
+                waiting.set()
+                await never.wait()
+
+        module = bundled()
+        SYNC.service(module, journal, "first")
+        tag = RoleTag(descriptor("stubborn"), RoleKind.SERVICE)
+        module.make(RoleService).named("stubborn").annotated(tag).using().value(Stubborn())
+        running = Background(RoleAppMain(module), ":all-roles")
+        await reached(up, "the services to start")
+
+        running.task.cancel()
+        await reached(waiting, "the stop that waits")
+        running.task.cancel()
+
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+        assert journal.events == ["start first()", "start stubborn", "stop stubborn", "stop first"]
+
+    observed(scenario)
+
+
 def test_help_prints_the_options_the_roles_and_the_axes() -> None:
     journal = Journal()
     module = bundled()

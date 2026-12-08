@@ -320,9 +320,16 @@ def test_without_signal_handling_an_interrupt_while_the_services_run_is_the_norm
 ) -> None:
     refuse_signal_handlers(monkeypatch)
     journal = Journal()
+    pending: list[int] = []
+
+    def cancellations() -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        pending.append(task.cancelling())
+
     module = ModuleDef()
     flavour.resource(module, journal, "r")
-    flavour.service(module, journal, "a", s("r"))
+    flavour.service(module, journal, "a", s("r"), on_stop=cancellations)
     flavour.service(
         module, journal, "b", on_start=lambda: soon(lambda: signal.raise_signal(signal.SIGINT))
     )
@@ -331,6 +338,8 @@ def test_without_signal_handling_an_interrupt_while_the_services_run_is_the_norm
     main(RoleAppMain(module), ":a", ":b")
 
     assert journal.events == ["open r", "start a()", "start b()", "stop b", "stop a", "close r"]
+    # the cancellation is taken: what stops the services is not in a cancelled task
+    assert pending == [0]
     assert "WARNING izumi.distage.roles: Termination requested\n" in capsys.readouterr().err
 
 
