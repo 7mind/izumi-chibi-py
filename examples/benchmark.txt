@@ -1,0 +1,5 @@
+Python 3.13.7 (CPython), linux
+   100 keys, 4 axes of 2 choices (16 activations): plan 1.9 ms, verify 2.0 ms (89 pairs examined), produce and close 87.3 us (30 components)
+ 1,000 keys, 8 axes of 3 choices (6,561 activations): plan 29.1 ms, verify 161.7 ms (20,469 pairs examined), produce and close 2.4 ms (776 components)
+10,000 keys, 12 axes of 3 choices (531,441 activations): plan 441.9 ms, verify 1.48 s (153,587 pairs examined), produce and close 32.8 ms (8,017 components)
+one constructor call: 900 ns through its functoid, 151 ns direct

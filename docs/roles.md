@@ -225,8 +225,8 @@ A command line is refused, before anything is constructed, when
   choice on the same axis;
 - the level or the format of the log is unknown.
 
-The error is a `RoleAppError`; its message names the role concerned and lists the roles or the
-choices there are. Here the first line of each message is printed:
+The error is a `RoleAppError`. Its message names the role or the option concerned, and for an
+unknown role or choice it lists those there are. Here the first line of each message is printed:
 
 <!-- continues -->
 ```python
@@ -254,7 +254,8 @@ it, and `main()` is described below.
    default on its axis.
 3. It plans the roles of the launch as the roots of one plan, under that activation. What several
    roles need exists once; what none of them needs is not planned and not constructed. A plan that
-   cannot be made ends the launch with the `PlanningError`, which lists every defect.
+   cannot be made ends the launch with the `PlanningError`, which lists every defect that planning
+   found.
 4. It constructs the components of the plan, the roles among them, with
    `Injector.produce_async`: plain and asynchronous providers and resources both work.
 5. It runs the tasks, one after another, in the order of the command line.
@@ -278,15 +279,16 @@ serve memory on the default address
 stop serving
 ```
 
-A launch runs in one event loop. A plain `start` or stop function is called directly, one
-declared with `async def` is awaited, and the event loop gets one turn before every role, so that
-a cancellation is delivered also between roles that never wait.
+A launch runs in one event loop. A `start` or a stop function is called, and what it returns is
+awaited if it is awaitable: that is how plain methods and `async def` ones are both roles. The
+event loop gets one turn before every role, so that a cancellation is delivered also between
+roles that never wait.
 
 What happens when something fails:
 
 | Failure | What the launcher does | The launch raises |
 | --- | --- | --- |
-| A constructor fails (step 4) | releases what was acquired | `ProvisioningError`, with the key and the binding |
+| A constructor fails (step 4) | attempts the release of what was acquired | `ProvisioningError`, with the key and the binding |
 | A task fails (step 5) | runs no further task, starts no service, releases | `RoleAppError`: `the task :name failed: ...` |
 | A service fails to start (step 6) | starts no further service, stops those that run, releases | `RoleAppError`: `the service :name failed to start: ...` |
 | A service fails to stop (step 8) | stops the others all the same, releases | `RoleAppError`: `the service :name failed to stop: ...`, for every such service |
@@ -319,8 +321,10 @@ RoleAppError: the task :migrate failed: ValueError: no version given
   cancellation which a role requested without waiting is delivered before them and not to the
   first stop function or release that waits.
 - Stopping and releasing are not shielded. A cancellation that arrives while a stop function or
-  an asynchronous release is awaited is delivered to it; the remaining services are still stopped
-  and the remaining releases still run, and the cancellation continues afterwards.
+  an asynchronous release is awaited is delivered to that function. If it lets the cancellation
+  escape, the remaining services are still stopped, the remaining releases are still attempted,
+  and the cancellation continues afterwards; a function that swallows the cancellation has ended
+  it.
 
 ### As a program
 
@@ -333,8 +337,10 @@ Call it on the main thread.
   has its default effect.
 - A signal while the services start or run is the normal end: no further service starts, those
   that run are stopped, everything is released, and the status is 0.
-- A signal before the tasks are done fails the launch: no further task starts, and the error is
-  `interrupted before the task :name: received SIGTERM`.
+- The launcher looks for a signal before each task. If one has arrived, no further task starts
+  and the launch fails with `interrupted before the task :name: received SIGTERM`. A signal that
+  arrives during the last task therefore does not fail the launch: that task is not interrupted,
+  no service is started, and the launch ends normally, with status 0.
 - A signal is noticed when the event loop has handled it, which it does while a role waits. A
   role that never gives the event loop a turn is not interrupted.
 - Where the event loop cannot handle signals, as on Windows, the interrupt of the keyboard cancels
@@ -351,9 +357,10 @@ launcher stops waiting, stops the services and releases everything, as it does o
 - `initiate(cause)` takes an `Exception` or nothing. With a cause the launch fails with it.
   Anything else is refused with `TypeError` at the call: what interrupts a program, as
   `KeyboardInterrupt` and a cancellation do, is raised and not given as a cause.
-- Only the first call counts. The cause is read when the launch ends, so a cause that is given
-  while the application is being stopped already still fails the launch; a call after the launch
-  has ended does nothing.
+- Only the first call counts. Its cause is read when the launch ends, so a first call that comes
+  while the application is being stopped for another reason, from a stop function or a release
+  for instance, still fails the launch with its cause; a call after the launch has ended does
+  nothing.
 - The call does not wait, and it may come from any thread.
 - A request that a task makes does not skip the services: they are started and then stopped at
   once.
@@ -417,10 +424,11 @@ named after the class or function that receives it, and those loggers reach the 
 
 ## The log
 
-**A launch configures the root logger of the process for its duration. This is its one global
-effect.** While the launch runs, the root logger has one handler, which writes to the standard
-error of the launch (the `stderr` argument of `run`) at the level of `-ll` and in the format of
-`-lf`, in place of the handlers it had. When the launch ends, however it ends, the handlers and
+**A launch configures the root logger of the process for its duration. This is the one global
+effect of `run` and `run_async`; `main` also handles SIGINT and SIGTERM while it runs.** While the
+launch runs, the root logger has one handler, which writes to the standard error of the launch
+(the `stderr` argument of `run`) at the level of `-ll` and in the format of `-lf`, in place of
+the handlers it had. When the launch ends, however it ends, the handlers and
 the level that the root logger had before are restored.
 
 - The launcher itself logs through the logger `izumi.distage.roles`: what is about to start, the
@@ -428,7 +436,7 @@ the level that the root logger had before are restored.
 - The text format is one line per record, `time LEVEL logger: message key=value ...`, where the
   pairs are the `extra` fields of the record. The JSON format is one object per line with `time`,
   `level`, `logger`, `message`, the extra fields, and `exception` with the traceback if there is
-  one. A line is always valid JSON: what JSON cannot express is written as its `repr`.
+  one. What JSON cannot express is written as its `repr`, so that a line stays valid JSON.
 - `trace` is the level 5, below `logging.DEBUG`.
 - Launches that overlap in one process share the root logger: each has its handler there while it
   runs, and what the root logger had before the first of them is restored when the last one ends.
@@ -463,17 +471,23 @@ The module `BUNDLED_ROLES` holds three roles for an application to include.
 | Role | What it does |
 | --- | --- |
 | `:help` | prints the options of the launcher and of the application, every role with its options, and the axes with their choices |
-| `:all-tasks` | runs every task of the application, in the order of their declaration |
-| `:all-roles` | starts every service of the application, in the order of their declaration, and stops them in reverse |
+| `:all-tasks` | runs the tasks of the application that are bound under the activation of the launch, in the order of their declaration |
+| `:all-roles` | starts the services of the application that are bound under the activation of the launch, in the order of their declaration, and stops them in reverse |
 
 `:all-tasks` and `:all-roles` hand their own arguments to every role they run, without comparing
 them with what the role declares. As they declare no options themselves, only free arguments can be
 handed on. A role that the command line names as well runs twice. The bundled roles are not among
 the roles that `:all-tasks` and `:all-roles` run.
 
-Once `:all-roles` has begun, it starts every service: a request to stop the application, by a
-signal or through the `ShutdownInitiator`, that arrives while they start takes effect when all of
-them have started. A cancellation of the launch does end the start, and the services that run by
+Which roles those are follows the activation, as the members of any set do: a role whose binding
+the activation contradicts is left out, and a role with several conditional bindings runs once.
+A role that is bound under a condition on an axis for which the launch has no choice keeps
+`:all-tasks` or `:all-roles` from being planned, with `condition on an unset axis`: give the
+choice with `-u` or in the default activation.
+
+Once `:all-roles` has begun, it starts every one of those services: a request to stop the
+application, by a signal or through the `ShutdownInitiator`, that arrives while they start takes
+effect when all of them have started. A cancellation of the launch does end the start, and the services that run by
 then are stopped.
 
 <!-- continues -->
@@ -515,7 +529,7 @@ verification passed: every permitted activation gives a plan (9 pairs of a key a
 
 | Argument | Syntax |
 | --- | --- |
-| `roles` | `*` or empty: all roles. `role1 role2`: these. `* -role1 -role2`: all but these. A role may be written with its colon. |
+| `roles` | `*` or empty: all roles. `role1 role2`: these; here a role may be written with its colon, `:role1`. `* -role1 -role2`: all but these; here the names are written without a colon. |
 | `exclude_activations` | combinations separated by `\|`; the choices of one combination, written `axis:choice`, separated by spaces. A combination of several choices forbids them together, not each of them. |
 | `provided`, `budget`, `allow_unused` | those of `Injector.verify` |
 

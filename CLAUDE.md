@@ -22,14 +22,14 @@
 ### Individual Commands
 - Run tests: `uv run pytest`
 - Run linting: `uv run ruff check`
-- Run type checking: `uv run mypy src tests tools` or `uv run pyright`
+- Run type checking: `uv run mypy src tests tools examples` or `uv run pyright`
 - Auto-fix formatting: `uv run ruff format .`
 - Auto-fix linting: `uv run ruff check --fix`
 
 ## Type Checking
 The package has no runtime dependency and makes no runtime type checks of components:
 - That an implementation fits its key is stated by the static signatures of the DSL (`type[T]`, `Callable[..., T]`)
-- `mypy --strict` and pyright in strict mode must pass on `src/`; mypy also checks `tests/` and `tools/`, pyright also `tests/**/typing_cases.py`
+- `mypy --strict` and pyright in strict mode must pass on `src/`; mypy also checks `tests/`, `tools/` and `examples/`, pyright also `tests/**/typing_cases.py`
 - mypy runs with the error code `type-abstract` disabled, because keys are often abstract classes or protocols
 - No `# type: ignore`, `# pyright: ignore` or `noqa` without a reason on the same line
 - Every `match` on an enumeration or a closed union ends in `case _: assert_never(value)`
@@ -37,7 +37,7 @@ The package has no runtime dependency and makes no runtime type checks of compon
 ## Tests
 - Tests are packages: every directory under `tests/` has an empty `__init__.py`, and support code is imported by its qualified name (`from tests.conformance.model import ...`)
 - A warning fails a test (`filterwarnings = ["error"]`)
-- Every Python block of `README.md` and `docs/*.md` is executed by `tests/docs/`; `tests/docs/support.py` describes the markers for fragments, quotations and outputs
+- `tests/docs/` executes every Python block of `README.md` and `docs/*.md` that is not marked as a fragment, and compares quotations and outputs; `tests/docs/support.py` describes the markers
 - The numbers of blocks per document are asserted in `tests/docs/test_documents.py` and change with the documents
 
 ## Project Structure
