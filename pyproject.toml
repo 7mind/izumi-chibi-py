@@ -86,6 +86,14 @@ ignore = [
     "E501",  # line too long (handled by formatter)
 ]
 
+# A frozen dataclass with PEP 695 type parameters is inferred invariant from Python 3.13 on,
+# because dataclasses synthesise __replace__ there. The classes of these files are covariant by
+# design and say so with an explicit TypeVar, which UP046 would rewrite.
+[tool.ruff.lint.per-file-ignores]
+"src/izumi/distage/keys.py" = ["UP046"]
+"src/izumi/distage/functoid.py" = ["UP046"]
+"src/izumi/distage/lifecycle.py" = ["UP046"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

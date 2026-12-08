@@ -62,10 +62,23 @@ def run_lint() -> int:
 
 
 def run_typecheck() -> int:
-    """Run mypy on the sources and the tests, and pyright on the sources."""
+    """Run mypy on the sources and the tests for the oldest and the newest supported Python, and
+    pyright on the sources.
+
+    What a checker infers depends on the Python it targets: from 3.13 on, for example, a frozen
+    dataclass gets a __replace__ method that makes its type parameters invariant.
+    """
+    oldest, newest = SUPPORTED_PYTHONS[0], SUPPORTED_PYTHONS[-1]
     return run_all(
         [
-            (["uv", "run", "mypy", "src", "tests"], "mypy"),
+            (
+                ["uv", "run", "mypy", "--python-version", oldest, "src", "tests"],
+                f"mypy for Python {oldest}",
+            ),
+            (
+                ["uv", "run", "mypy", "--python-version", newest, "src", "tests"],
+                f"mypy for Python {newest}",
+            ),
             (["uv", "run", "pyright"], "pyright"),
         ]
     )
