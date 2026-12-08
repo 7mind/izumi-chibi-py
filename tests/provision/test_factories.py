@@ -303,3 +303,33 @@ def test_an_assisted_parameter_may_have_any_name(world: World) -> None:
     locator = world.make(module, EMPTY, Factory[str])
     assert locator.get(Factory[str]).create(self="s", args=1, kwargs=b"k") == "s 1 b'k'"
     world.close(locator)
+
+
+def test_the_arguments_are_validated_before_an_asynchronous_constructor_is_refused(
+    world: World,
+) -> None:
+    async def session(db: Database, user: str) -> Session:
+        return Session(db, user)
+
+    module = ModuleDef()
+    module.make(Database).using().type(Database)
+    module.make(Factory[Session]).using().factory_func(session)
+    locator = world.make(module, EMPTY, Factory[Session])
+    factory = locator.get(Factory[Session])
+    for args, kwargs, problem in (
+        ((), {}, "'user' (str) is not given"),
+        (("ann", "bob"), {}, "2 positional arguments for 1 assisted parameters"),
+        (("ann",), {"name": "bob"}, "no parameter 'name'"),
+    ):
+        # the same refusal from both entry points
+        with pytest.raises(FactoryArgumentError) as refused:
+            factory.create(*args, **kwargs)
+        with pytest.raises(FactoryArgumentError) as refused_async:
+            asyncio.run(factory.create_async(*args, **kwargs))
+        assert str(refused.value) == str(refused_async.value)
+        assert f": {problem} (assisted parameters: user)" in str(refused.value)
+    # with arguments that fit, the synchronous entry point says what it cannot do
+    with pytest.raises(DistageError, match="is declared with `async def`") as unsupported:
+        factory.create("ann")
+    assert type(unsupported.value) is DistageError
+    world.close(locator)

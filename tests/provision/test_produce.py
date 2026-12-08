@@ -26,6 +26,7 @@ from izumi.distage import (
 from tests.provision.support import (
     DSN,
     EMPTY,
+    BadMessage,
     Halt,
     Journal,
     Logger,
@@ -288,7 +289,7 @@ def test_a_failed_constructor_releases_what_was_acquired(world: World) -> None:
     assert error.key == s("fail") and error.cleanup is None
     assert error.binding is not None and error.binding.origin.line == at
     assert error.binding in module.freeze().bindings
-    assert error.__cause__ is boom and error.__context__ is None
+    assert error.__cause__ is boom and error.__context__ is boom
     assert journal.text() == "open a,open b,try,close b,close a"
     text = str(error)
     assert text.startswith("cannot make str@fail with tests.provision.test_produce.")
@@ -522,3 +523,62 @@ def test_a_long_chain_is_produced_and_released_without_deep_recursion(world: Wor
     world.close(locator)
     assert journal.events[:CHAIN] == [f"open k{at}" for at in range(CHAIN)]
     assert journal.events[CHAIN:] == [f"close k{at}" for at in reversed(range(CHAIN))]
+
+
+# ---- diagnostics and interruptions while a failure is handled ----
+
+
+def test_a_provider_failure_whose_text_cannot_be_built_is_reported_by_its_type(
+    world: World,
+) -> None:
+    journal = Journal()
+    bad = BadMessage()
+
+    def broken() -> str:
+        raise bad
+
+    def release(value: str) -> None:
+        journal.add(f"close {value}")
+        raise BadMessage
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "a")
+    module.make(str).named("b").using().from_resource(world.resource(lambda: "b", release, s("a")))
+    module.make(str).named("fail").using().functoid(world.provider(broken).add_dependency(s("b")))
+    plan = Injector().plan(PlannerInput([module], Roots.target(s("fail"))))
+    with pytest.raises(ProvisioningError) as raised:
+        world.produce(Injector(), plan)
+    error = raised.value
+    assert error.key == s("fail") and error.__cause__ is bad
+    assert str(error).endswith(
+        "): BadMessage; releasing what had been acquired also failed: "
+        "release of str@b: BadMessage (1 sub-exception)"
+    )
+    # everything acquired was released all the same
+    assert journal.text() == "open a,close b,close a"
+
+
+def test_an_interrupt_from_a_release_after_a_failed_provider_has_that_failure_as_its_context(
+    world: World,
+) -> None:
+    journal = Journal()
+    boom = RuntimeError("boom")
+    halt = Halt("halt")
+
+    def broken() -> str:
+        raise boom
+
+    def release(value: str) -> None:
+        journal.add(f"close {value}")
+        raise halt
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "a")
+    module.make(str).named("b").using().from_resource(world.resource(lambda: "b", release, s("a")))
+    module.make(str).named("fail").using().functoid(world.provider(broken).add_dependency(s("b")))
+    plan = Injector().plan(PlannerInput([module], Roots.target(s("fail"))))
+    with pytest.raises(Halt) as interrupted:
+        world.produce(Injector(), plan)
+    # the interruption replaces the failure that was being reported, and the releases went on
+    assert interrupted.value is halt and halt.__context__ is boom
+    assert journal.text() == "open a,close b,close a"

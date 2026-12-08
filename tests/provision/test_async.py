@@ -368,3 +368,74 @@ def test_a_generator_that_does_not_yield_once_fails_where_it_is_wrong(world: Wor
     with pytest.raises(ReleaseError, match="release of str@twice: DistageError: the generator"):
         world.close(locator)
     assert journal.text() == "open a,resumed,close a"
+
+
+# ---- cancellation at the edges ----
+
+
+def test_a_cancellation_that_is_pending_when_the_last_step_ends_is_delivered_before_the_hand_off() -> (
+    None
+):
+    journal = Journal()
+
+    def acquire() -> str:
+        journal.add("open")
+        # requested, and not delivered: nothing after this suspends
+        current_task().cancel()
+        return "a"
+
+    module = ModuleDef()
+    module.make(str).using().from_resource(
+        Lifecycle.make(acquire, lambda value: journal.add(f"close {value}"))
+    )
+    plan = Injector().plan(PlannerInput([module]))
+    assert not plan.is_async
+
+    async def scenario() -> None:
+        task = asyncio.create_task(Injector().produce_async(plan))
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+
+    asyncio.run(scenario())
+    # the locator would have been discarded with the result of the task: it was closed instead
+    assert journal.text() == "open,close a"
+
+
+def test_a_cancellation_during_an_asynchronous_release_goes_to_that_release_and_the_rest_runs() -> (
+    None
+):
+    journal = Journal()
+
+    async def scenario() -> None:
+        releasing = asyncio.Event()
+
+        async def stuck(value: str) -> None:
+            journal.add(f"closing {value}")
+            releasing.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                # the release function is where the cancellation arrives: it may clean up
+                journal.add(f"cancelled in the release of {value}")
+
+        async def release(value: str) -> None:
+            await asyncio.sleep(0)
+            journal.add(f"closed {value}")
+
+        module = ModuleDef()
+        module.make(str).named("a").using().from_resource(Lifecycle.make(lambda: "a", release))
+        module.make(str).named("b").using().from_resource(
+            after(Lifecycle.make(lambda: "b", stuck), "a")
+        )
+        locator = await Injector().produce_async(Injector().plan(PlannerInput([module])))
+        closing = asyncio.create_task(locator.aclose())
+        await releasing.wait()
+        closing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await closing
+        assert closing.cancelled() and locator.closed
+
+    asyncio.run(scenario())
+    # one cancellation: the other release ran to its end, and the cancellation continued
+    assert journal.text() == "closing b,cancelled in the release of b,closed a"
