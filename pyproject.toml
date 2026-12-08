@@ -19,6 +19,9 @@ include = [
     "/LICENSE",
     "/pyproject.toml",
 ]
+exclude = [
+    "/docs/drafts",
+]
 
 [project]
 name = "chibi-izumi"

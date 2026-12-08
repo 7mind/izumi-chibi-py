@@ -1,3 +1,11 @@
+# local only, never committed: throwaway scripts, drafts and working notes, task worktrees,
+# state of tools
+/debug/
+/docs/drafts/
+/.worktrees/
+/.codegraph/
+/.pi/
+
 debug_*.py
 
 # Created by https://www.toptal.com/developers/gitignore/api/python,vscode,Pycharm+all,direnv
