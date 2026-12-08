@@ -85,6 +85,11 @@ def as_type(form: object) -> type[Any]:
     return typing.cast(type[Any], form)
 
 
+def as_tuple(items: object) -> tuple[Any, ...]:
+    """Pass a list where a tuple is declared, to test what a value does with it."""
+    return typing.cast(tuple[Any, ...], items)
+
+
 def key(form: object, name: str | None = None) -> DIKey[object]:
     """The key of a type form, as a key of anything."""
     return DIKey.of(as_type(form), name)

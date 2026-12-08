@@ -77,6 +77,10 @@ class Call:
     binding: Binding
     arguments: tuple[Argument, ...]
 
+    def __post_init__(self) -> None:
+        # a snapshot: a list that the caller keeps must not change the call later
+        object.__setattr__(self, "arguments", tuple(self.arguments))
+
     @property
     def is_async(self) -> bool:
         """Whether executing the call needs an event loop."""
@@ -101,10 +105,10 @@ class Step:
     `definition` is the selected binding of a MAKE step and `modifications` are applied to its
     result in their order. `elements` make the members of the set of a SET step, in the order of
     their definition; a weak reference whose target nothing else needs is not a member and is not
-    listed. `dependencies` are the keys the step needs; their
-    steps come earlier in the plan. For the step of a subcontext they are what its runs take from
-    this plan, and `subplan` is the plan of one run: its roots are what a run produces, its IMPORT
-    steps are taken from this plan and its LOCAL steps from the caller of the run.
+    listed. `dependencies` are the keys the step needs; their steps come earlier in the plan. For
+    the step of a subcontext they are what its runs take from this plan, and `subplan` is the plan
+    of one run: its roots are what a run produces, its IMPORT steps are taken from this plan and
+    its LOCAL steps from the caller of the run.
     """
 
     key: DIKey[object]
@@ -116,6 +120,10 @@ class Step:
     subplan: Plan | None
 
     def __post_init__(self) -> None:
+        # snapshots: a list that the caller keeps must not change the step later
+        object.__setattr__(self, "modifications", tuple(self.modifications))
+        object.__setattr__(self, "elements", tuple(self.elements))
+        object.__setattr__(self, "dependencies", tuple(self.dependencies))
         assert (self.kind is StepKind.MAKE) == (self.definition is not None), (
             f"exactly a MAKE step has a definition: {self.kind} {self.key}"
         )
@@ -157,6 +165,9 @@ class Plan:
     _index: dict[DIKey[object], int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        # snapshots: a list that the caller keeps must not change the plan later
+        object.__setattr__(self, "roots", tuple(self.roots))
+        object.__setattr__(self, "steps", tuple(self.steps))
         index = {step.key: at for at, step in enumerate(self.steps)}
         assert len(index) == len(self.steps), "a plan has one step per key"
         for at, step in enumerate(self.steps):

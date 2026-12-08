@@ -66,6 +66,11 @@ class Report:
     examined: int
     unused_allowed: bool
 
+    def __post_init__(self) -> None:
+        # snapshots: a list that the caller keeps must not change the report later
+        object.__setattr__(self, "failures", tuple(self.failures))
+        object.__setattr__(self, "unused", tuple(self.unused))
+
     @property
     def ok(self) -> bool:
         """

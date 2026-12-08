@@ -13,12 +13,15 @@ from izumi.distage import (
     Injector,
     IssueKind,
     ModuleDef,
+    Plan,
     PlannerInput,
     PlanningError,
     Roots,
     StepKind,
 )
 from izumi.distage.bindings import BindingKind, ValueImpl
+from izumi.distage.plan import Call
+from izumi.distage.verify import Report
 from tests.planner.support import (
     DSN,
     DummyRepo,
@@ -30,6 +33,7 @@ from tests.planner.support import (
     Repository,
     Service,
     World,
+    as_tuple,
     bind,
     here,
     issues_of,
@@ -418,3 +422,29 @@ def test_planning_and_verification_run_no_provider() -> None:
     plan = Injector().plan(PlannerInput([module], Roots.everything()))
     assert len(plan.steps) == 3 and called == []
     assert Injector().verify(PlannerInput([module])).ok and called == []
+
+
+def test_plans_and_reports_take_snapshots_of_what_they_are_given() -> None:
+    module = strings("a:b", "b")
+    plan = planned(module, EMPTY, s("a"))
+    step = plan.steps[1]
+    assert step.definition is not None
+    arguments = list(step.definition.arguments)
+    call = Call(step.definition.binding, as_tuple(arguments))
+    dependencies = list(step.dependencies)
+    copied = dataclasses.replace(step, definition=call, dependencies=as_tuple(dependencies))
+    steps = [plan.steps[0], copied]
+    roots = list(plan.roots)
+    rebuilt = Plan(as_tuple(roots), plan.activation, as_tuple(steps))
+    unused = [step.definition.binding]
+    report = Report((), as_tuple(unused), False, 0, False)
+    for changed in (arguments, dependencies, steps, roots, unused):
+        changed.clear()
+    assert rebuilt == plan and str(rebuilt) == str(plan)
+    assert len(call.arguments) == 1 and copied.dependencies == (s("b"),)
+    assert report.unused == (step.definition.binding,) and not report.ok
+    # a plan whose steps are not in the order of their dependencies is refused
+    with pytest.raises(AssertionError, match="does not come after"):
+        Plan(plan.roots, plan.activation, (plan.steps[1], plan.steps[0]))
+    with pytest.raises(AssertionError, match="one step per key"):
+        Plan(plan.roots, plan.activation, (plan.steps[0], plan.steps[0]))
