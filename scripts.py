@@ -26,6 +26,7 @@ SDIST_ALLOWED = (
     "tests/",
     "docs/",
     "examples/",
+    "tools/",
     "README.md",
     "LICENSE",
     "pyproject.toml",

@@ -16,6 +16,7 @@ include = [
     "/tests",
     "/docs",
     "/examples",
+    "/tools",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",
