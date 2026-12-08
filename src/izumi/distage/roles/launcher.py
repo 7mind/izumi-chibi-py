@@ -358,7 +358,7 @@ class _Launch:
         await self._stop(running, failures)
 
     def _add_cause(self, failures: Failures) -> None:
-        """Make the cause that the `ShutdownInitiator` was given, if any, a failure of the launch."""
+        """Make the cause that the `ShutdownInitiator` was given, if any, a failure."""
         cause = self.prepared.shutdown.cause
         if cause is not None:
             failures.add(cause)

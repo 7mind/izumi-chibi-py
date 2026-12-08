@@ -51,7 +51,7 @@ class Program:
 
 @contextmanager
 def shop(*args: str) -> Iterator[Program]:
-    """Run the example application with the given command line, and never longer than a test waits."""
+    """Run the example application with a command line, never longer than a test waits."""
     process = subprocess.Popen(
         [sys.executable, "-m", "tests.roles.app", *args],
         cwd=ROOT,

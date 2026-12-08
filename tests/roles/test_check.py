@@ -147,7 +147,9 @@ def test_check_refuses_what_it_cannot_understand() -> None:
         "repo:prod | mode:test": 'the excluded activation "mode:test": unknown axis "mode"',
         "repo": 'the excluded activation "repo": invalid axis choice "repo"',
         "repo:staging": 'the excluded activation "repo:staging": unknown choice "staging"',
-        "repo:prod repo:dummy": 'the excluded activation "repo:prod repo:dummy": conflicting choices',
+        "repo:prod repo:dummy": (
+            'the excluded activation "repo:prod repo:dummy": conflicting choices'
+        ),
     }
     for exclusion, problem in exclusions.items():
         with pytest.raises(DefinitionError) as raised:

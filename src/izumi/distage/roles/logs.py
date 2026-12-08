@@ -105,7 +105,7 @@ def _extra(record: logging.LogRecord) -> dict[str, object]:
 
 
 def _text_value(value: object) -> str:
-    """Render the value of an extra field for the text format: quoted unless it is one plain word."""
+    """Render the value of an extra field for the text format: quoted unless it is one word."""
     if isinstance(value, list | tuple):
         items = typing.cast(Sequence[object], value)
         text = "[" + ", ".join(str(item) for item in items) + "]"
@@ -184,7 +184,7 @@ class _Displaced:
 
 
 class LaunchHandler(logging.StreamHandler[TextIO]):
-    """The handler of one launch on the root logger: it writes to the standard error of the launch."""
+    """The handler of one launch on the root logger: it writes to the stream of the launch."""
 
     def __init__(self, stream: TextIO, level: int, format: LogFormat) -> None:
         super().__init__(stream)
