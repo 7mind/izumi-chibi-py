@@ -153,10 +153,11 @@ class _Make:
             )
         raise _error(f"{method}() before using()", self.key)
 
-    def check_aliases(self) -> None:
+    def check_aliases(self, key: DIKey[object]) -> None:
+        """Refuse aliases that cannot stand beside `key`, the key that the definition has or gets."""
         seen: set[DIKey[object]] = set()
         for alias in self.aliases:
-            if alias.key == self.key:
+            if alias.key == key:
                 raise _error("an alias must differ from the key it is an alias of", self.key)
             if alias.key in seen:
                 raise _error(f"the alias {alias.key} is given twice", self.key)
@@ -280,8 +281,9 @@ class MakeDSL[T]:
         """Give the key a name. A key that has a name already cannot be named."""
         definition = self._definition
         definition.require(_Stage.OPEN, "named")
-        definition.key = _named(definition.key, name)
-        definition.check_aliases()
+        named = _named(definition.key, name)
+        definition.check_aliases(named)
+        definition.key = named
         return self
 
     def tagged(self, *choices: Axis) -> MakeDSL[T]:
@@ -306,7 +308,7 @@ class MakeDSL[T]:
             alias = _key(tpe, name)
         definition.aliases.append(_Alias(alias, Origin.of_caller()))
         try:
-            definition.check_aliases()
+            definition.check_aliases(definition.key)
         except DefinitionError:
             definition.aliases.pop()
             raise

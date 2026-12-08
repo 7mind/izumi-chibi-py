@@ -145,60 +145,75 @@ def type_name(tpe: object) -> str:
     return _render(tpe, qualified=False)
 
 
-def _substitute_alias(alias: TypeAliasType, arguments: tuple[object, ...]) -> object:
-    """The value of a parameterised ``type`` alias with its arguments filled in."""
+type _Expanding = frozenset[TypeAliasType]
+
+
+def _expand(
+    alias: TypeAliasType, arguments: tuple[object, ...] | None, expanding: _Expanding
+) -> tuple[object, _Expanding]:
+    """
+    Return the value of a ``type`` alias, with its arguments filled in if it has any, and the
+    aliases that are being expanded now. An alias that is reached from its own value is refused.
+    """
+    if alias in expanding:
+        raise _Refused(f"the type alias {alias.__name__} refers to itself")
     value: Any = alias.__value__
-    return value[arguments]
+    return (value if arguments is None else value[arguments]), expanding | {alias}
 
 
-def _rebuild(form: object, origin: object) -> object:
+def _rebuild(form: object, origin: object, expanding: _Expanding) -> object:
     """
     Spell a parameterised type form in the one way that is the key: the class it is made from,
     subscribed with normalised arguments. ``typing.List[int]`` becomes ``list[int]``.
     """
     if isinstance(origin, TypeAliasType):
-        return _normalise_argument(_substitute_alias(origin, typing.get_args(form)))
+        return _normalise_argument(*_expand(origin, typing.get_args(form), expanding))
     if not isinstance(origin, type):
         return form
     if not hasattr(form, "__args__"):
         # an alias of typing without arguments, such as typing.List
         return origin
     generic: Any = origin
-    return generic[tuple(_normalise_argument(argument) for argument in typing.get_args(form))]
+    arguments = typing.get_args(form)
+    return generic[tuple(_normalise_argument(argument, expanding) for argument in arguments)]
 
 
-def _normalise_argument(argument: object) -> object:
+def _normalise_argument(argument: object, expanding: _Expanding) -> object:
     """Normalise a type form in the position of a type argument, where more is allowed than in a key."""
     if isinstance(argument, list):
         # the parameter list of a Callable
         items = typing.cast(list[object], argument)
-        return [_normalise_argument(item) for item in items]
+        return [_normalise_argument(item, expanding) for item in items]
     if isinstance(argument, str | typing.ForwardRef):
         raise _Refused(f"the forward reference {_describe(argument)} is not resolved")
     if isinstance(argument, TypeVar | ParamSpec | TypeVarTuple):
         raise _Refused(f"the type variable {argument.__name__} has no value")
     if isinstance(argument, TypeAliasType):
-        return _normalise_argument(argument.__value__)
+        return _normalise_argument(*_expand(argument, None, expanding))
     if is_annotated(argument):
         base, *metadata = typing.get_args(argument)
         if any(isinstance(item, Id) for item in metadata):
             raise _Refused(
-                f"{_describe(argument)} names a type argument: a name belongs to a key, not to a part of its type"
+                f"{_describe(argument)} names a type argument: "
+                "a name belongs to a key, not to a part of its type"
             )
-        return _normalise_argument(base)
+        return _normalise_argument(base, expanding)
     if is_union(argument):
-        members = tuple(_normalise_argument(member) for member in typing.get_args(argument))
-        return functools.reduce(operator.or_, members)
+        members = typing.get_args(argument)
+        return functools.reduce(
+            operator.or_, (_normalise_argument(member, expanding) for member in members)
+        )
     origin = typing.get_origin(argument)
     if origin is None:
         return argument
-    return _rebuild(argument, origin)
+    return _rebuild(argument, origin, expanding)
 
 
 def _normalise(tpe: object) -> tuple[object, str | None]:
     """Return the normalised type form of a key and the name its `Id` gives it, or raise `_Refused`."""
     name: str | None = None
     form = tpe
+    expanding: _Expanding = frozenset()
     while True:
         if is_annotated(form):
             form, *metadata = typing.get_args(form)
@@ -208,9 +223,9 @@ def _normalise(tpe: object) -> tuple[object, str | None]:
             if ids:
                 name = ids[0].value
         elif isinstance(form, TypeAliasType):
-            form = form.__value__
+            form, expanding = _expand(form, None, expanding)
         elif isinstance(alias := typing.get_origin(form), TypeAliasType):
-            form = _substitute_alias(alias, typing.get_args(form))
+            form, expanding = _expand(alias, typing.get_args(form), expanding)
         else:
             break
     if isinstance(form, str | typing.ForwardRef):
@@ -230,7 +245,7 @@ def _normalise(tpe: object) -> tuple[object, str | None]:
         raise _Refused(f"the type variable {form.__name__} is not a key: it has no value")
     origin = typing.get_origin(form)
     if origin is not None:
-        form = _rebuild(form, origin)
+        form = _rebuild(form, origin, expanding)
     elif not isinstance(form, type | NewType):
         raise _Refused(f"{form!r} is not a type")
     try:

@@ -260,6 +260,17 @@ def test_a_refused_alias_leaves_the_definition_as_it_was() -> None:
     assert [binding.key for binding in module.freeze().bindings] == [POSTGRES, DATABASE]
 
 
+def test_a_refused_name_leaves_the_key_as_it_was() -> None:
+    module = ModuleDef()
+    dsl = module.make(Database).aliased(Database, "x")
+    refused(lambda: dsl.named("x"))
+    dsl.using().value(Database())
+    assert [binding.key for binding in module.freeze().bindings] == [
+        DATABASE,
+        DIKey.of(Database, "x"),
+    ]
+
+
 # ---- refused calls of make ----
 
 

@@ -31,6 +31,7 @@ T = TypeVar("T")
 type Url = str
 type Replica = Annotated[Service, Id("replica")]
 type Pair[A] = tuple[A, A]
+type Tree = list[Tree]
 
 
 # ---- construction ----
@@ -185,6 +186,19 @@ def test_a_type_alias_stands_for_its_value() -> None:
     assert key_of(Replica) == DIKey.of(Service, "replica")
     assert key_of(Pair[int]) == key_of(tuple[int, int])
     assert key_of(list[Url]) == key_of(list[str])
+
+
+def test_a_type_alias_that_refers_to_itself_is_refused() -> None:
+    with pytest.raises(DefinitionError, match="the type alias Tree refers to itself"):
+        key_of(Tree)
+    namespace: dict[str, object] = {}
+    exec("type Loop = Loop", namespace)
+    with pytest.raises(DefinitionError, match="the type alias Loop refers to itself"):
+        key_of(namespace["Loop"])
+    with pytest.raises(DefinitionError, match="the type alias Tree refers to itself"):
+        key_of(dict[str, Tree])
+    with pytest.raises(DefinitionError, match="the type variable A has no value"):
+        key_of(Pair)
 
 
 def test_a_new_type_is_a_key_of_its_own() -> None:
