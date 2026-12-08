@@ -35,8 +35,20 @@ CLI_ARGS: Final = "src/izumi/distage/cli/args.py"
 CLI_PARSER_DEF: Final = "src/izumi/distage/cli/parser_def.py"
 CLI_QUOTE: Final = "src/izumi/distage/cli/quote.py"
 
+KEYS: Final = "src/izumi/distage/keys.py"
+AXIS: Final = "src/izumi/distage/axis.py"
+ORIGIN: Final = "src/izumi/distage/origin.py"
+ROOTS: Final = "src/izumi/distage/roots.py"
+PLANNER_INPUT: Final = "src/izumi/distage/planner_input.py"
+FUNCTOID: Final = "src/izumi/distage/functoid.py"
+LIFECYCLE: Final = "src/izumi/distage/lifecycle.py"
+BINDINGS: Final = "src/izumi/distage/bindings.py"
+DSL: Final = "src/izumi/distage/dsl.py"
+
 # the tests of the solver, with the replay of the answers of upstream
 SOLVER_TESTS: Final = ("tests/solver", "tests/conformance/test_replay.py")
+# the tests of the definition layer
+DEFINITION_TESTS: Final = ("tests/definition", "tests/mutants_found/test_definition.py")
 # the tests of the command line, with the replay of the answers of the upstream parser
 CLI_TESTS: Final = ("tests/cli", "tests/conformance/clicorpus", "tests/mutants_found/test_cli.py")
 
@@ -1182,4 +1194,1134 @@ CLI_MUTANTS: Final = (
     ),
 )
 
-MUTANTS: Final[tuple[Mutant, ...]] = (*SOLVER_MUTANTS, *CLI_MUTANTS)
+
+DEFINITION_MUTANTS: Final = (
+    # ---- keys (spec-api, keys) ----
+    Mutant(
+        name="key: typing.List[X] and list[X] are two keys",
+        file=KEYS,
+        old="    if normalised == arguments and not _is_spelled_with_typing(form, origin):\n",
+        new="    if normalised == arguments:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an alias of typing without arguments is not replaced by its class",
+        file=KEYS,
+        old=(
+            "        # an alias of typing without arguments, such as typing.List\n"
+            "        return origin\n"
+        ),
+        new=(
+            "        # an alias of typing without arguments, such as typing.List\n"
+            "        return form\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a type with two Ids is accepted",
+        file=KEYS,
+        old="            if len(ids) > 1 or (ids and name is not None):\n",
+        new="            if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: Any is accepted as a key",
+        file=KEYS,
+        old=("    if form is Any:\n        raise _Refused("),
+        new=("    if False:\n        raise _Refused("),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: object is accepted as a key",
+        file=KEYS,
+        old="    if form is object:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a union is accepted as a key",
+        file=KEYS,
+        old=("    if is_union(form):\n        raise _Refused(\n"),
+        new=("    if False:\n        raise _Refused(\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an empty name is accepted",
+        file=KEYS,
+        old='        if name == "":\n',
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a name given together with an Id is accepted",
+        file=KEYS,
+        old=("        if id_name is not None:\n            if name is not None:\n"),
+        new=("        if id_name is not None:\n            if False:\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an Id on a type argument is accepted",
+        file=KEYS,
+        old="        if any(isinstance(item, Id) for item in metadata):\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: metadata on a type argument is part of the key",
+        file=KEYS,
+        old="        return _normalise_argument(base, expanding)\n",
+        new="        return argument\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an alias declared with type does not stand for its value",
+        file=KEYS,
+        old=(
+            "        elif isinstance(form, TypeAliasType):\n"
+            "            form, expanding = _expand(form, expanding)\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a type variable is accepted as a type argument",
+        file=KEYS,
+        old="    if isinstance(argument, TypeVar | ParamSpec | TypeVarTuple):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a forward reference is accepted as a type argument",
+        file=KEYS,
+        old=(
+            "    if isinstance(argument, str | typing.ForwardRef):\n"
+            '        raise _Refused(f"the forward reference'
+        ),
+        new=('    if False:\n        raise _Refused(f"the forward reference'),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an applied generic type alias is accepted as a type argument",
+        file=KEYS,
+        old=(
+            "    if isinstance(origin, TypeAliasType):\n        raise _refused_application(form)\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an alias inside a type argument is not expanded",
+        file=KEYS,
+        old=(
+            "    if isinstance(argument, TypeAliasType):\n"
+            "        return _normalise_argument(*_expand(argument, expanding))\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a name that is not a string is accepted",
+        file=KEYS,
+        old="        if name is not None and not _is_text(name):\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: the name is left out of the rendered key",
+        file=KEYS,
+        old='        return rendered if self.name is None else f"{rendered}@{self.name}"\n',
+        new="        return rendered\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: X | None is not split into X and optional",
+        file=KEYS,
+        old="    if not (is_union(base) and types.NoneType in typing.get_args(base)):\n",
+        new="    if True:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: a union of several types besides None is an optional parameter",
+        file=KEYS,
+        old="    if len(members) != 1:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="key: an optional parameter loses its Id",
+        file=KEYS,
+        old=(
+            "    if not metadata:\n"
+            "        return members[0], True\n"
+            "    annotated: Any = Annotated\n"
+            "    return annotated[(members[0], *metadata)], True\n"
+        ),
+        new="    return members[0], True\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="error: a pickled error loses its attributes",
+        file=KEYS,
+        old="        return (_restore, (type(self), self.args, dict(vars(self))))\n",
+        new="        return (_restore, (type(self), self.args, {}))\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="error: several problems are rendered without their count",
+        file=KEYS,
+        old=("        if len(self.problems) == 1:\n            return head + self.problems[0]\n"),
+        new=("        if True:\n            return head + self.problems[0]\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- roots and the input of planning ----
+    Mutant(
+        name="roots: a root given twice is two roots",
+        file=ROOTS,
+        old='        object.__setattr__(self, "keys", tuple(dict.fromkeys(self.keys)))\n',
+        new='        object.__setattr__(self, "keys", tuple(self.keys))\n',
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="roots: everything together with keys is accepted",
+        file=ROOTS,
+        old="        if self.is_everything and self.keys:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="roots: everything does not absorb the given keys",
+        file=ROOTS,
+        old=(
+            "        if self.is_everything or other.is_everything:\n"
+            "            return Roots.everything()\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="input: a module is accepted where a sequence of modules belongs",
+        file=PLANNER_INPUT,
+        old='        if isinstance(modules, Module) or callable(getattr(modules, "freeze", None)):\n',
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="input: without roots nothing is a root",
+        file=PLANNER_INPUT,
+        old='        object.__setattr__(self, "roots", Roots.everything() if roots is None else roots)\n',
+        new='        object.__setattr__(self, "roots", Roots.empty() if roots is None else roots)\n',
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="input: with_modules replaces the modules",
+        file=PLANNER_INPUT,
+        old="        return PlannerInput([self.module, *more], self.roots, self.activation)\n",
+        new="        return PlannerInput([*more], self.roots, self.activation)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="input: with_roots drops the activation",
+        file=PLANNER_INPUT,
+        old="        return PlannerInput([self.module], roots, self.activation)\n",
+        new="        return PlannerInput([self.module], roots, None)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="input: with_activation drops the roots",
+        file=PLANNER_INPUT,
+        old="        return PlannerInput([self.module], self.roots, activation)\n",
+        new="        return PlannerInput([self.module], None, activation)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- axes and activations ----
+    Mutant(
+        name="axis: a value that is not a choice is accepted",
+        file=AXIS,
+        old=(
+            '            problems.append(f"{choice!r} is not a choice: a choice is a member of an axis")\n'
+            "            continue\n"
+        ),
+        new="            continue\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: two choices of one axis in a condition are accepted",
+        file=AXIS,
+        old=("        first = by_axis.setdefault(axis, choice)\n        if first is not choice:\n"),
+        new=("        first = by_axis.setdefault(axis, choice)\n        if False:\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: the declaration of an axis is not checked where the axis is used",
+        file=AXIS,
+        old=("        if axis not in by_axis:\n            problems.extend(axis_problems(axis))\n"),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: an axis without choices is accepted",
+        file=AXIS,
+        old="    if not members:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: an axis that mixes in a data type is accepted",
+        file=AXIS,
+        old="    if axis.__eq__ is not object.__eq__ or axis.__hash__ is not enum.Enum.__hash__:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: members with equal values are accepted",
+        file=AXIS,
+        old="    if aliases:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: choices whose names differ in case only are accepted",
+        file=AXIS,
+        old=(
+            "        first = by_choice_name.setdefault(member.choice_name, member)\n"
+            "        if first is not member:\n"
+        ),
+        new=(
+            "        first = by_choice_name.setdefault(member.choice_name, member)\n"
+            "        if False:\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: a reserved character in the name of an axis is accepted",
+        file=AXIS,
+        old="    if any(character in name for character in _RESERVED_IN_AXIS_NAME):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: the name of an axis keeps its case",
+        file=AXIS,
+        old="        return cls.__name__.lower()\n",
+        new="        return cls.__name__\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: the name of a choice keeps its case",
+        file=AXIS,
+        old="        return self.name.lower()\n",
+        new="        return self.name\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: with_choices keeps the earlier choice of the axis",
+        file=AXIS,
+        old="        kept = [choice for choice in self.choices if type(choice) not in replaced]\n",
+        new="        kept = list(self.choices)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: choice_of accepts a faulty axis",
+        file=AXIS,
+        old=("        problems = axis_problems(axis)\n        if problems:\n"),
+        new=("        problems = axis_problems(axis)\n        if False:\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="axis: an activation without choices is rendered as an empty text",
+        file=AXIS,
+        old='        return choices_string(self.choices) if self.choices else "(empty)"\n',
+        new="        return choices_string(self.choices)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- functoids (spec-api, parameter rules) ----
+    Mutant(
+        name="functoid: *args and **kwargs are parameters",
+        file=FUNCTOID,
+        old="    parameters = [parameter for parameter in shape.parameters if parameter.kind not in _VARIADIC]\n",
+        new="    parameters = list(shape.parameters)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a parameter with a default is not optional",
+        file=FUNCTOID,
+        old="        optional=optional_by_type or has_default,\n",
+        new="        optional=optional_by_type,\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a parameter of type X | None is not optional",
+        file=FUNCTOID,
+        old="        optional=optional_by_type or has_default,\n",
+        new="        optional=has_default,\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: positional-only parameters are passed by name",
+        file=FUNCTOID,
+        old=(
+            "    form, optional_by_type = split_optional(annotation)\n"
+            "    has_default = parameter.default is not inspect.Parameter.empty\n"
+            "    positional = parameter.kind is inspect.Parameter.POSITIONAL_ONLY\n"
+        ),
+        new=(
+            "    form, optional_by_type = split_optional(annotation)\n"
+            "    has_default = parameter.default is not inspect.Parameter.empty\n"
+            "    positional = False\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a generator function is accepted as a plain function",
+        file=FUNCTOID,
+        old="    if callable_kind(fn) in _GENERATORS:\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: of_generator accepts a function that is no generator",
+        file=FUNCTOID,
+        old="        if callable_kind(fn) not in _GENERATORS:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an abstract class is accepted",
+        file=FUNCTOID,
+        old="    if inspect.isabstract(cls) or getattr(cls, _PROTOCOL_MARK, False) is True:\n",
+        new="    if getattr(cls, _PROTOCOL_MARK, False) is True:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a protocol is accepted",
+        file=FUNCTOID,
+        old="    if inspect.isabstract(cls) or getattr(cls, _PROTOCOL_MARK, False) is True:\n",
+        new="    if inspect.isabstract(cls):\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a coroutine from a function that is not declared with async def is passed on",
+        file=FUNCTOID,
+        old=(
+            "        if inspect.iscoroutine(result):\n"
+            "            result.close()\n"
+            "            raise DefinitionError(\n"
+        ),
+        new=("        if False:\n            result.close()\n            raise DefinitionError(\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: the receiver of a constructor is a parameter",
+        file=FUNCTOID,
+        old=(
+            "    if parameters and parameters[0].kind is not inspect.Parameter.VAR_POSITIONAL:\n"
+            "        return parameters[1:]\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a class is read through __new__ although it has an __init__",
+        file=FUNCTOID,
+        old="    for constructor in (getattr(type(cls), _CALL), init, new):\n",
+        new="    for constructor in (getattr(type(cls), _CALL), new, init):\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: the __call__ of a metaclass that passes everything on hides the constructor",
+        file=FUNCTOID,
+        old="            if constructor is init or constructor is new or not passes_everything_on:\n",
+        new="            if True:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: what a partial has bound is still a parameter",
+        file=FUNCTOID,
+        old=(
+            "        if parameter.name not in bound.arguments:\n"
+            "            remaining.append(parameter)\n"
+        ),
+        new=("        if True:\n            remaining.append(parameter)\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a parameter without an annotation is left out",
+        file=FUNCTOID,
+        old=(
+            "            problems.append(\n"
+            '                f"{where} has no annotation, so it is not known which component it receives"\n'
+            "            )\n"
+        ),
+        new="            pass\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: the first parameter of a modification is a dependency of its annotation",
+        file=FUNCTOID,
+        old=(
+            "        params.append(_component_param(parameters[0], component))\n"
+            "        parameters = parameters[1:]\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: dependencies are listed once per parameter",
+        file=FUNCTOID,
+        old="        return tuple(dict.fromkeys(param.key for param in self.params))\n",
+        new="        return tuple(param.key for param in self.params)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: map does not apply its function",
+        file=FUNCTOID,
+        old="                lambda args, kwargs: fn(invoke(args, kwargs)),\n",
+        new="                lambda args, kwargs: typing.cast(U, invoke(args, kwargs)),\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: map gives a synchronous functoid of an asynchronous one",
+        file=FUNCTOID,
+        old=(
+            "        return Functoid(self.params, self.name, True, self._described, None, mapped)\n"
+            "\n"
+            "    def map_async"
+        ),
+        new=(
+            "        return Functoid(self.params, self.name, False, self._described, None, mapped)\n"
+            "\n"
+            "    def map_async"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an added dependency can be annotated like a parameter",
+        file=FUNCTOID,
+        old="        if found[0].passing is Passing.NOT_PASSED:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: annotate_arg names every parameter",
+        file=FUNCTOID,
+        old="        return replace(self, params=tuple(renamed if p is found[0] else p for p in self.params))\n",
+        new=(
+            "        return replace(\n"
+            "            self, params=tuple(replace(p, key=p.key.named(name)) for p in self.params)\n"
+            "        )\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a key added twice is two dependencies",
+        file=FUNCTOID,
+        old=("            if key in added:\n                continue\n"),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: added dependencies that render alike share a name",
+        file=FUNCTOID,
+        old=(
+            "            while name in names:\n"
+            "                ordinal += 1\n"
+            '                name = f"{rendered}#{ordinal}"\n'
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an added dependency is passed to the function",
+        file=FUNCTOID,
+        old=(
+            "            elif param.passing is Passing.KEYWORD:\n"
+            "                kwargs[param.name] = value\n"
+        ),
+        new=("            else:\n                kwargs[param.name] = value\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an absent optional parameter receives None instead of its default",
+        file=FUNCTOID,
+        old=(
+            "                if param.passing is Passing.KEYWORD and param.has_default:\n"
+            "                    continue\n"
+            "                value = param.default\n"
+        ),
+        new="                value = None\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an absent positional parameter is left out",
+        file=FUNCTOID,
+        old="                if param.passing is Passing.KEYWORD and param.has_default:\n",
+        new="                if param.has_default:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: a named logger is a candidate for automatic injection",
+        file=FUNCTOID,
+        old="        return self.key.tpe is logging.Logger and self.key.name is None\n",
+        new="        return self.key.tpe is logging.Logger\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="functoid: an optional parameter is rendered like a required one",
+        file=FUNCTOID,
+        old='                rendered.append(f"{param.key}?" if param.optional else str(param.key))\n',
+        new="                rendered.append(str(param.key))\n",
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- lifecycles ----
+    Mutant(
+        name="resource: the release of a lifecycle is dropped",
+        file=LIFECYCLE,
+        old="        return Acquired(value, run, None)\n",
+        new="        return Acquired(value, None, None)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: an asynchronous release is dropped",
+        file=LIFECYCLE,
+        old="            return Acquired(value, None, lambda: release_async(value))\n",
+        new="            return Acquired(value, None, None)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a release function that cannot take the component is accepted",
+        file=LIFECYCLE,
+        old="    _require_one_argument(release)\n",
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: an awaitable from a release that is not declared with async def is dropped silently",
+        file=LIFECYCLE,
+        old="            if inspect.isawaitable(result):\n",
+        new="            if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a lifecycle whose release alone is asynchronous is synchronous",
+        file=LIFECYCLE,
+        old="            functoid.is_async or callable_kind(release) is CallableKind.COROUTINE,\n",
+        new="            functoid.is_async,\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a context manager is not exited",
+        file=LIFECYCLE,
+        old="        manager.__exit__(None, None, None)\n",
+        new="        pass\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: an async context manager is not exited",
+        file=LIFECYCLE,
+        old="        await manager.__aexit__(None, None, None)\n",
+        new="        pass\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: the component of a context manager is the manager",
+        file=LIFECYCLE,
+        old="    value = manager.__enter__()\n",
+        new=("    manager.__enter__()\n    value = typing.cast(R, manager)\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a generator is not resumed when its resource is released",
+        file=LIFECYCLE,
+        old=("                next(running)\n            except StopIteration:\n"),
+        new=("                return\n            except StopIteration:\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a generator that yields twice is accepted",
+        file=LIFECYCLE,
+        old=(
+            "            running.close()\n"
+            "            raise DistageError(\n"
+            '                f"the generator {name} yielded twice: it must finish after the component is released"\n'
+            "            )\n"
+        ),
+        new="            running.close()\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: an async generator that yields twice is accepted",
+        file=LIFECYCLE,
+        old=(
+            "            await running.aclose()\n"
+            "            raise DistageError(\n"
+            '                f"the generator {name} yielded twice: it must finish after the component is released"\n'
+            "            )\n"
+        ),
+        new="            await running.aclose()\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="resource: a factory has something to release",
+        file=LIFECYCLE,
+        old="        return Lifecycle(functoid.map(_nothing_to_release), functoid.is_async)\n",
+        new="        return Lifecycle(functoid.map(lambda value: Acquired(value, lambda: None, None)), functoid.is_async)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- bindings and modules ----
+    Mutant(
+        name="module: a definition included twice is two bindings",
+        file=BINDINGS,
+        old="        unique = tuple(dict.fromkeys(self.bindings))\n",
+        new="        unique = tuple(self.bindings)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: overridden_by keeps what it overrides",
+        file=BINDINGS,
+        old="            or binding.key not in replaced\n",
+        new="            or True\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: overridden_by drops the elements and modifications of an overridden key",
+        file=BINDINGS,
+        old=(
+            "            if binding in kept_anyway\n"
+            "            or binding.kind not in (BindingKind.MAKE, BindingKind.SET)\n"
+        ),
+        new="            if binding in kept_anyway\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: overridden_by moves a binding that both modules have",
+        file=BINDINGS,
+        old=(
+            "            if binding in kept_anyway\n"
+            "            or binding.kind not in (BindingKind.MAKE, BindingKind.SET)\n"
+        ),
+        new="            if binding.kind not in (BindingKind.MAKE, BindingKind.SET)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: an element or a modification overrides the definitions of its key",
+        file=BINDINGS,
+        old=(
+            "            for binding in overriding\n"
+            "            if binding.kind in (BindingKind.MAKE, BindingKind.SET)\n"
+        ),
+        new="            for binding in overriding\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: the bindings of the overriding module come first",
+        file=BINDINGS,
+        old="        return Module((*kept, *overriding))\n",
+        new="        return Module((*overriding, *kept))\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: a key bound as a set and as a single component is accepted",
+        file=BINDINGS,
+        old="        if key in single:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: a modification of a set is accepted",
+        file=BINDINGS,
+        old="        if key in modified:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: a weak reference that is not an element of a set is accepted",
+        file=BINDINGS,
+        old="        if weak and binding.kind is not BindingKind.ELEMENT:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: the conditions of the bindings are not checked",
+        file=BINDINGS,
+        old="        problems.extend(_located(binding, problem) for problem in choices_problems(tags))\n",
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: a class is accepted where a module belongs",
+        file=BINDINGS,
+        old='    if isinstance(part, type) or not callable(getattr(part, "freeze", None)):\n',
+        new='    if not callable(getattr(part, "freeze", None)):\n',
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: a builder that freezes to something else than a module is accepted",
+        file=BINDINGS,
+        old="    if not isinstance(frozen, Module):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: keys lists the keys of elements and modifications too",
+        file=BINDINGS,
+        old=(
+            "                for binding in self.bindings\n"
+            "                if binding.kind in (BindingKind.MAKE, BindingKind.SET)\n"
+        ),
+        new="                for binding in self.bindings\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="module: the axes of subcontexts are not listed",
+        file=BINDINGS,
+        old=(
+            "            if isinstance(binding.implementation, SubcontextImpl):\n"
+            "                for axis in binding.implementation.module.axes():\n"
+            "                    axes.setdefault(axis)\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="binding: the tags are the set that the caller keeps",
+        file=BINDINGS,
+        old='        object.__setattr__(self, "tags", frozenset(self.tags))\n',
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="binding: the annotations are the list that the caller keeps",
+        file=BINDINGS,
+        old='        object.__setattr__(self, "annotations", tuple(self.annotations))\n',
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="binding: the local keys of a subcontext are the list that the caller keeps",
+        file=BINDINGS,
+        old='        object.__setattr__(self, "local_keys", tuple(self.local_keys))\n',
+        new="        pass\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="binding: a weak reference is rendered as a reference",
+        file=BINDINGS,
+        old='            return f"weak ref {target}" if weak else f"ref {target}"\n',
+        new='            return f"ref {target}"\n',
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="binding: the condition is left out of the rendered binding",
+        file=BINDINGS,
+        old=(
+            "        if self.tags:\n"
+            '            parts.append("{" + choices_string(self.tags) + "}")\n'
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- the DSL ----
+    Mutant(
+        name="dsl: an alias loses the condition of its binding",
+        file=DSL,
+        old="            Binding(alias.key, BindingKind.MAKE, tags, RefImpl(self.key, False), alias.origin, ())\n",
+        new=(
+            "            Binding(\n"
+            "                alias.key, BindingKind.MAKE, frozenset(), RefImpl(self.key, False), alias.origin, ()\n"
+            "            )\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an alias carries the annotations of its binding",
+        file=DSL,
+        old="            Binding(alias.key, BindingKind.MAKE, tags, RefImpl(self.key, False), alias.origin, ())\n",
+        new=(
+            "            Binding(\n"
+            "                alias.key,\n"
+            "                BindingKind.MAKE,\n"
+            "                tags,\n"
+            "                RefImpl(self.key, False),\n"
+            "                alias.origin,\n"
+            "                tuple(self.annotations),\n"
+            "            )\n"
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an alias has the position of its binding",
+        file=DSL,
+        old="            Binding(alias.key, BindingKind.MAKE, tags, RefImpl(self.key, False), alias.origin, ())\n",
+        new="            Binding(alias.key, BindingKind.MAKE, tags, RefImpl(self.key, False), self.origin, ())\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: the annotations of a definition are dropped",
+        file=DSL,
+        old="            self.key, BindingKind.MAKE, tags, implementation, self.origin, tuple(self.annotations)\n",
+        new="            self.key, BindingKind.MAKE, tags, implementation, self.origin, ()\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an alias equal to its key is accepted",
+        file=DSL,
+        old="            if alias.key == key:\n",
+        new="            if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an alias given twice is accepted",
+        file=DSL,
+        old="            if alias.key in seen:\n",
+        new="            if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a refused alias stays in the definition",
+        file=DSL,
+        old=(
+            "        except DefinitionError:\n"
+            "            definition.aliases.pop()\n"
+            "            raise\n"
+        ),
+        new=("        except DefinitionError:\n            raise\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: named() does not look at the aliases",
+        file=DSL,
+        old="        definition.check_aliases(named)\n",
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a key that has a name is named again",
+        file=DSL,
+        old=('    if key.name is not None:\n        raise _error(f"the key has the name'),
+        new=('    if False:\n        raise _error(f"the key has the name'),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a key given together with a name is accepted",
+        file=DSL,
+        old=(
+            "        if name is not None:\n"
+            "            raise _error(\n"
+            '                f"the key {tpe} is given together'
+        ),
+        new=(
+            "        if False:\n"
+            "            raise _error(\n"
+            '                f"the key {tpe} is given together'
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a second choice of one axis is accepted in a condition",
+        file=DSL,
+        old=(
+            "    if problems:\n"
+            "        raise DefinitionError(problems, origin=Origin.of_caller(), key=key)\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: tagged() replaces the condition",
+        file=DSL,
+        old="    tags.extend(choice for choice in dict.fromkeys(choices) if choice not in tags)\n",
+        new="    tags[:] = dict.fromkeys(choices)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: type() accepts what is not a class",
+        file=DSL,
+        old="    if not isinstance(cls, type) and not isinstance(typing.get_origin(cls), type):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: functoid() accepts what is not a functoid",
+        file=DSL,
+        old="    if not isinstance(functoid, Functoid):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: from_resource() accepts what is not a lifecycle",
+        file=DSL,
+        old="    if not isinstance(resource, Lifecycle):\n",
+        new="    if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: the steps of a definition are accepted in any order",
+        file=DSL,
+        old=("        if self.stage is stage:\n            return\n"),
+        new=("        if True:\n            return\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a binding that refers to its own key is accepted",
+        file=DSL,
+        old="        if target == definition.key:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an error of a callable does not name the binding",
+        file=DSL,
+        old="        raise DefinitionError(error.problems, origin=error.origin, key=key) from None\n",
+        new="        raise\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: named() after an element of a set is accepted",
+        file=DSL,
+        old=("        if definition.elements:\n            raise _error(\n"),
+        new=("        if False:\n            raise _error(\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: named() on a set keeps the declaration of the unnamed set",
+        file=DSL,
+        old=(
+            "        definition.key = _named(definition.key, name)\n"
+            "        definition.declaration = None\n"
+        ),
+        new="        definition.key = _named(definition.key, name)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: tagged() on a set keeps the binding that the element had",
+        file=DSL,
+        old=("        _tag(last.tags, choices, definition.key)\n        last.built = None\n"),
+        new="        _tag(last.tags, choices, definition.key)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: tagged() on a set tags its first element",
+        file=DSL,
+        old="        last = definition.elements[-1]\n",
+        new="        last = definition.elements[0]\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a weak element is a plain reference",
+        file=DSL,
+        old="        return self._add(RefImpl(target, True))\n",
+        new="        return self._add(RefImpl(target, False))\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a set is declared only when it has an element",
+        file=DSL,
+        old="        built: list[Binding] = [self.declaration]\n",
+        new="        built: list[Binding] = [self.declaration] if self.elements else []\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: freezing twice gives new bindings for the elements of a set",
+        file=DSL,
+        old="            if element.built is None:\n",
+        new="            if True:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: the name of the element type is not the name of the set",
+        file=DSL,
+        old="        key = key_of(applied(set, element.tpe), element.name)\n",
+        new="        key = key_of(applied(set, element.tpe), None)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a functoid whose first parameter is an added dependency modifies",
+        file=DSL,
+        old="            if not functoid.params or functoid.params[0].passing is Passing.NOT_PASSED:\n",
+        new="            if not functoid.params:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: by() twice is accepted",
+        file=DSL,
+        old=(
+            "        if self.built is not None:\n"
+            '            raise _error(f"{method}() on a finished definition: it has its function", self.key)\n'
+        ),
+        new=(
+            "        if False:\n"
+            '            raise _error(f"{method}() on a finished definition: it has its function", self.key)\n'
+        ),
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: with_submodule() twice is accepted",
+        file=DSL,
+        old="        if definition.module is not None:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a local dependency given twice is accepted",
+        file=DSL,
+        old="        if key in definition.local_keys:\n",
+        new="        if False:\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: what a run of a named subcontext produces is named too",
+        file=DSL,
+        old="        result = key_of(produced.tpe)\n",
+        new="        result = key_of(produced.tpe, produced.name)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: a subcontext without a name loses the name of its key",
+        file=DSL,
+        old="        key = key_of(applied(Subcontext, produced.tpe), produced.name)\n",
+        new="        key = key_of(applied(Subcontext, produced.tpe), None)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: an unfinished definition is left out silently",
+        file=DSL,
+        old=(
+            "        if unfinished:\n"
+            "            raise DefinitionError(unfinished, origin=None, key=None)\n"
+        ),
+        new="",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="dsl: include() keeps a builder and freezes it later",
+        file=DSL,
+        old=(
+            "            if isinstance(entry, Module):\n"
+            "                bindings.extend(entry.bindings)\n"
+            "                continue\n"
+        ),
+        new=("            if isinstance(entry, Module):\n                continue\n"),
+        tests=DEFINITION_TESTS,
+    ),
+    # ---- the position of a definition ----
+    Mutant(
+        name="origin: the position is that of the DSL instead of its caller",
+        file=ORIGIN,
+        old=(
+            "                if not _in_package(frame):\n"
+            "                    return Origin(frame.f_code.co_filename, frame.f_lineno)\n"
+            "                outermost_of_package = frame\n"
+        ),
+        new="                return Origin(frame.f_code.co_filename, frame.f_lineno)\n",
+        tests=DEFINITION_TESTS,
+    ),
+    Mutant(
+        name="origin: a position is rendered with its whole path",
+        file=ORIGIN,
+        old="        return f\"{'/'.join(elements[-_RENDERED_PATH_ELEMENTS:])}:{self.line}\"\n",
+        new="        return f\"{'/'.join(elements)}:{self.line}\"\n",
+        tests=DEFINITION_TESTS,
+    ),
+)
+
+MUTANTS: Final[tuple[Mutant, ...]] = (*SOLVER_MUTANTS, *CLI_MUTANTS, *DEFINITION_MUTANTS)
