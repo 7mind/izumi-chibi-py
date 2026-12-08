@@ -56,9 +56,14 @@ twine upload --repository testpypi dist/*   # needs an account on TestPyPI
 ```bash
 git add src/izumi/__init__.py
 git commit -m "Bump version to 0.2.1"
-git tag v0.2.1
-git push origin main --tags
+git push origin main            # wait until the workflow has passed on main
+git tag -a v0.2.1               # the message of the tag becomes the text of the GitHub release
+git push origin v0.2.1
 ```
+
+The first 20 lines of the message of an annotated tag are the text of the release; a lightweight
+tag (`git tag v0.2.1`) gives the message of its commit instead. Pushing the branch first shows
+whether the workflow passes before the tag makes it publish: a tag whose run fails stays behind.
 
 ### 5. The workflow publishes
 
