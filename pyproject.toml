@@ -101,7 +101,6 @@ python_functions = "test_*"
 addopts = [
     "--strict-markers",
     "--tb=short",
-    "--import-mode=importlib",
 ]
 
 [tool.mypy]
@@ -123,7 +122,7 @@ exclude = [
     "debug/",
 ]
 
-# Tests are checked, but need not annotate every local helper.
+# Tests are packages (tests.<area>.test_*): they are checked, but need not annotate every local helper.
 [[tool.mypy.overrides]]
 module = ["tests.*"]
 disallow_untyped_defs = false
