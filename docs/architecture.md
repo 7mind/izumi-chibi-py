@@ -62,11 +62,26 @@ izumi.distage                     everything a user imports (__init__.py)
   injector.py                     Injector: plan, verify, produce, produce_async, produce_run, produce_run_async
   _solver/                        the semantics, on integers: Problem, solve, verify
   cli/                            the command line of a role application
+    parser.py args.py             parse, RoleAppArgs, EntrypointArgs
+    arg_def.py parser_def.py      arg, flag, ParserDef and its check, the schemas of the help
+    format.py                     make_docs: the help text
+  roles/                          several entrypoints in one program
+    role.py                       RoleTask, RoleService, RoleDescriptor, RoleTag, RoleModuleDef
+    info.py                       discovery of the roles of a module; what a launch knows
+    launcher.py                   RoleAppMain: run_async, run, main, check; what the launcher provides
+    activation.py logs.py         the choices of -u; the log of -ll and -lf
+    shutdown.py errors.py         ShutdownInitiator; RoleAppError, RoleAppFailures
+    bundled.py check.py           :help, :all-tasks, :all-roles; the syntax of check
 tests/conformance                 the recorded answers of Scala distage and of its command-line parser
 tools/mutate                      the mutant runner and the list of mutants
 examples/quickstart.py            the program that README.md quotes
-examples/shop                     an application with three axes
+examples/shop                     an application with three axes, also as a role application
 ```
+
+The package `cli` knows nothing of the core. The package `roles` uses the core through
+`Injector` and through its values (`Binding`, `Module`, `Functoid`); it does not reach into
+`_planner`, `_provision` or `_solver`. `Origin.of_caller` looks through the whole package, so that
+a role declared with `make_role` has the position of its declaration in the application.
 
 Imports form a directed acyclic graph: there are no imports inside functions and no
 `TYPE_CHECKING` blocks. That is why `DistageError`
@@ -149,7 +164,8 @@ when it is declared with `async def`; nothing inspects return values to decide.
 
 ## Errors
 
-Every exception derives from `DistageError` and is importable from `izumi.distage`.
+Every exception derives from `DistageError`. Those of the core are importable from
+`izumi.distage`, those of a launch from `izumi.distage.roles`.
 
 | Error | When | Carries |
 | --- | --- | --- |
@@ -163,6 +179,8 @@ Every exception derives from `DistageError` and is importable from `izumi.distag
 | `LocatorClosedError` | use of a closed locator | |
 | `FactoryArgumentError` | `Factory.create` | the message names the parameters |
 | `SubcontextError` | `Subcontext.provide`, the start of a run | the message names the local dependencies |
+| `RoleAppError` | a launch: a command line that is refused, a role that failed | the exception of the role as `__cause__` |
+| `RoleAppFailures` (an `ExceptionGroup` and a `RoleAppError`) | a launch with several failures | the failures |
 | `DistageError` itself | a synchronous call that meets something asynchronous; a generator resource that does not yield exactly once | |
 
 An exception of the function given to `produce_run`, `Locator.run` or a run of a subcontext is not
@@ -191,8 +209,9 @@ subcontext and a factory may be used from several threads; every run has a locat
 | Oracle | the verifier against planning under every permitted activation, on random problems | `tests/solver/test_verify.py`, `tests/solver/oracle.py` |
 | Reference | planning against planning written as fixed points | `tests/solver/reference.py`, `tests/solver/test_extensions.py` |
 | Failure injection | a failure at every provider call of random plans | `tests/provision/test_failure_injection.py` |
+| Role launcher | the tests of Gore's launcher, failures and cancellation at every stage with plain and `async def` roles, and a program stopped by signals | `tests/roles/` |
 | Properties | composition, value semantics, determinism, preservation under completion | `tests/definition/test_module.py`, `tests/planner/test_plans.py`, `tests/solver/test_solve.py` |
-| The defects of 0.1.8 | the correct behaviour for every reproduced defect of the core | `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py` |
-| Static types | what the DSL must infer and must refuse | `tests/definition/typing_cases.py`, `tests/provision/typing_cases.py` |
+| The defects of 0.1.8 | a regression test per reproduced defect, named after its identifier in the review | `tests/*/test_old_defects.py` |
+| Static types | what the DSL must infer and must refuse | `tests/**/typing_cases.py` |
 | Mutants | a fixed list of single changes that the tests must notice | `tools/mutate`, `uv run python scripts.py mutants` |
 | Documents | every Python block of README.md and docs/, the examples and their outputs | `tests/docs/` |

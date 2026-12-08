@@ -25,11 +25,12 @@ from tests.docs.support import (
 # What every document holds. A block that stops being run, or an output that stops being compared,
 # changes these numbers.
 EXPECTED = {
-    "README.md": Counts(run=16, fragments=2, quotes=2, outputs=16),
+    "README.md": Counts(run=18, fragments=2, quotes=2, outputs=17),
     "docs/activation-semantics.md": Counts(run=2, fragments=0, quotes=0, outputs=2),
     "docs/architecture.md": Counts(run=0, fragments=0, quotes=0, outputs=0),
     "docs/design-decisions.md": Counts(run=0, fragments=0, quotes=0, outputs=0),
-    "docs/migration-0.2.md": Counts(run=14, fragments=10, quotes=0, outputs=13),
+    "docs/migration-0.2.md": Counts(run=15, fragments=11, quotes=0, outputs=14),
+    "docs/roles.md": Counts(run=9, fragments=2, quotes=0, outputs=9),
     "docs/upstream-reference.md": Counts(run=0, fragments=0, quotes=0, outputs=0),
 }
 

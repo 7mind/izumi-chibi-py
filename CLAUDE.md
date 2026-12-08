@@ -42,8 +42,8 @@ The package has no runtime dependency and makes no runtime type checks of compon
 
 ## Project Structure
 This is `chibi-izumi`, a Python dependency injection library (import `izumi.distage`) that ports the core of Scala's distage.
-- `src/izumi/distage/`: the package; `_solver/` holds the rule that selects bindings, on integers; `cli/` the command line of role applications
-- `tests/`: `solver`, `conformance` (recorded answers of Scala distage), `definition`, `planner`, `provision`, `cli`, `docs`
+- `src/izumi/distage/`: the package; `_solver/` holds the rule that selects bindings, on integers; `cli/` the command line of role applications; `roles/` the role launcher
+- `tests/`: `solver`, `conformance` (recorded answers of Scala distage), `definition`, `planner`, `provision`, `cli`, `roles`, `docs`
 - `tools/mutate/`: the mutant runner and the list of mutants
-- `examples/`: `quickstart.py`, which the README quotes, `shop/` and `benchmark.py`
-- `docs/`: the specification of selection (`activation-semantics.md`), `architecture.md`, `design-decisions.md`, `upstream-reference.md`, `migration-0.2.md`
+- `examples/`: `quickstart.py`, which the README quotes, `shop/` (also a role application: `python -m examples.shop :help`) and `benchmark.py`
+- `docs/`: the specification of selection (`activation-semantics.md`), `roles.md`, `architecture.md`, `design-decisions.md`, `upstream-reference.md`, `migration-0.2.md`

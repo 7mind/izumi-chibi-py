@@ -190,6 +190,10 @@ activation is not ignored and is not "the one activation to check": it permits t
 activations that agree with it, so `Activation(Mode.Prod)` verifies production under every choice
 of the other axes.
 
+**A budget is positive.** `budget=None` is the default of the solver; zero or a negative number is
+refused with `ValueError`, because a verification that may examine nothing can only answer
+"incomplete".
+
 ## Provisioning
 
 **Sequential.** Steps run one after another, on the calling thread or in the calling task.
@@ -256,6 +260,81 @@ same in every assembly, and the injected dependencies are in the plan
 (`test_e1a_a_factory_works_as_the_only_root`). 0.1.8 resolved them when `create` was called. What
 a factory makes belongs to its caller: the locator neither shares nor releases it.
 
+## Roles and the command line
+
+What a launch does is specified in [roles.md](roles.md); this section gives the reasons.
+
+**Roles are bindings with an annotation.** A role is declared where its component is bound, and the
+launcher finds roles by reading the module. For that a binding carries annotations: values that
+planning ignores and tools read back (`annotated`, `Binding.annotations`). Upstream does the same
+with a tag on the binding. Rejected: a registry of roles beside the module, which has to be kept
+in step with it by hand, and which 0.1.8 approximated by searching the bindings for subclasses of
+the role classes with an attribute `id`.
+
+**The descriptor is a class attribute.** `RoleTask` and `RoleService` are abstract classes, and a
+role names itself with `descriptor = RoleDescriptor(...)`, as it did with `id` in 0.1.x and as
+upstream does in the companion object. `make_role(cls)` reads it; `RoleTag.of(cls)` is there for a
+role that needs tags or another constructor. Gore gives the descriptor to the declaration instead,
+because a Go type has no place for it.
+
+**A service returns its stop function.** `start` returns when the service runs, with what stops
+it. The launcher therefore knows when a service has started, can start the next one after it,
+tell a failure to start from a later one, and stop the services one by one in reverse. Rejected:
+a `run()` that blocks until cancelled. With it "has started" is not observable and the services
+end in no order. A service written that way is adapted in a few lines: start a task, return a
+function that cancels it and waits.
+
+**One event loop per launch, and roles of either colour.** A launch is a coroutine
+(`run_async`); `run` and `main` are `asyncio.run` of it. A plain `start` is called directly and an
+`async def` one is awaited, so synchronous applications pay nothing for the loop and asynchronous
+ones need no adapter. Components are produced with `produce_async` for the same reason.
+
+**Stopping is not shielded, and the event loop gets a turn at the seams.** A cancellation that
+arrives while a stop function or a release is awaited is delivered to it, and the others still
+run, as the core rules for releases. So that a cancellation which is already pending does not land
+in the first stop function, the launch lets the event loop run once before every role, and once
+more before stopping and before releasing.
+
+**The cause of a shutdown is an `Exception`, read at the end.** `ShutdownInitiator.initiate(cause)`
+makes the launch fail with the cause. A `BaseException` that is not an `Exception` is refused at
+the call: what interrupts a program is raised, and a stored `KeyboardInterrupt` that is raised
+later from another place would be neither an interrupt nor a failure. The cause is read when the
+launch ends, so that a component which gives up while the application is being stopped is still
+heard.
+
+**The launcher is a value.** `RoleAppMain` is an immutable dataclass with what applications set
+(modules, name, default activation, required roles, options). What the launcher provides to the
+application is bound in the module that is planned, where a binding of the application replaces
+it through `overridden_by`. Version 0.1.8 had a mutable `RoleAppMain` with `add_module`.
+
+**The launcher configures the root logger, and only for the launch.** Python's loggers are one
+tree for the process, and components get loggers named after themselves by automatic injection;
+the only place from which a launch can route all of them to its standard error at its level is the
+root. So a launch puts one handler there and restores what was there when it ends. This is the one
+global effect of a launch. Rejected: binding a `logging.Logger` as Gore binds its `*slog.Logger`,
+which would replace the automatic loggers by one logger for everything; and leaving logging to the
+application, which makes `-ll` and `-lf` promises that the launcher cannot keep.
+
+**The command line is checked against what is declared.** An option that neither the launcher, the
+application nor the role declares is an error, as are free arguments for a role that takes none.
+Upstream ignores both and lists the check as work to do. A mistyped `--lisen=:80` that silently
+leaves a server on its default port is the case this prevents.
+
+**The parser is upstream's, including what looks odd.** `:name` starts a role even after `--`, and
+a flag before a plain word takes the word as its value. Both are kept, and 34,425 recorded parses
+hold the port to it. Changing them would make a command line mean something else here than under
+the Scala launcher.
+
+**`:all-roles` finishes what it began.** Once it starts the services of the application, a request
+to stop takes effect when all of them have started, as in Gore: the role is one service to the
+launcher, and a half-started set would have to be stopped from inside a `start` that has not
+returned. A cancellation does end the start, and what runs by then is stopped.
+
+**An unknown role is a failure.** 0.1.8 printed a message and went on, and the process exited
+with status 0 (`test_h1_an_unknown_role_fails_the_launch`); it also planned and produced every role
+on its own and released nothing
+(`test_h2_the_roles_of_a_launch_share_their_components_and_release_them`).
+
 ## The documents and the tests
 
 **The corpora are copied, not recorded again.** The recorded answers of Scala distage and of its
@@ -277,4 +356,5 @@ every mutant a statement about the specification.
 Not ported from distage: resolution of cycles by proxies; auto-sets; locator privacy; integration
 checks; by-name parameters; automatic implementations of abstract classes (auto-traits and
 auto-factories); effect types, in whose place `async def` and one event loop are supported;
-configuration binding; plugins found by scanning; and the testkit.
+configuration binding and the configuration files of the role launcher; plugins found by
+scanning; and the testkit.

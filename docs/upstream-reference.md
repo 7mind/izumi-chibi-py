@@ -8,7 +8,7 @@ what this port was written from and what the conformance corpora were recorded a
 
 | Project | Revision | Date | Used for |
 | --- | --- | --- | --- |
-| [7mind/gore](https://github.com/7mind/gore) | `742f5ddd085f180423e81632705de8c88a2724f4` | 2026-12-07 | the reference of this port: the solver, planning, verification, provisioning, subcontexts, the command-line parser, and both corpora |
+| [7mind/gore](https://github.com/7mind/gore) | `742f5ddd085f180423e81632705de8c88a2724f4` | 2026-12-07 | the reference of this port: the solver, planning, verification, provisioning, subcontexts, the command-line parser, the role launcher, and both corpora |
 | [7mind/izumi](https://github.com/7mind/izumi), tag `v1.2.25` | `054d536d9d55e2c588ad33fb08d576b64adb3e46` | 2026-04-05 | the released artifacts that are the oracles of the corpora: `io.7mind.izumi:distage-core_2.13:1.2.25` and `io.7mind.izumi:fundamentals-platform_2.13:1.2.25` |
 | 7mind/izumi, branch `develop` | `27fc6cf79369bbf5250b7c84c34304b51b33a75a` | 2026-11-23 | the sources and tests that Gore read; here consulted for weak references in sets |
 | [PlayQ/dics](https://github.com/PlayQ/dics) | `1968461fbf87cfd5c0b5cf6616cbf68e3f9705fe` | 2026-11-11 | precedent for the vocabulary of the DSL, for factories whose assisted keys are those that nothing binds, and for planning against a parent locator |
@@ -33,6 +33,7 @@ repository.
 | `planner.go`, `plan.go`, `issue.go`, `verify.go` | `src/izumi/distage/{_planner,plan,errors,verify}.py` |
 | `produce.go`, `locator.go`, `subcontext.go`, `factory.go` | `src/izumi/distage/{_provision,locator,subcontext,factory}.py` |
 | `cli/*.go`, `internal/conformance/clicorpus/clicorpus.go` | `src/izumi/distage/cli/`, `tests/conformance/clicorpus/` |
+| `roles/*.go`, `docs/roles.md` | `src/izumi/distage/roles/`, `tests/roles/`, `docs/roles.md` |
 | `planner_test.go`, `produce_test.go`, `subcontext_test.go`, `verify_test.go`, `cli/cli_test.go` | `tests/planner/`, `tests/provision/`, `tests/cli/` |
 
 In `tests/solver/`, `tests/conformance/`, `tests/planner/` and `tests/provision/`, a test that is
@@ -67,7 +68,10 @@ Through the tests of Gore, which name them:
 and `distage/distage-core/src/test/scala/izumi/distage/fixtures/PlanVerifierCases.scala` (in
 `tests/solver/`, `tests/planner/` and `tests/provision/`), and
 `fundamentals/fundamentals-platform/src/test/scala/izumi/fundamentals/platform/cli/CliParserTest.scala`
-(in `tests/cli/`). Paths are relative to the root of izumi.
+(in `tests/cli/`), and
+`distage/distage-framework/.jvm/src/test/scala/izumi/distage/roles/test/RoleAppTest.scala` as far
+as Gore's `roles/roles_test.go` transcribes it (in `tests/roles/`). Paths are relative to the root
+of izumi.
 
 ## Licences
 

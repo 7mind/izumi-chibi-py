@@ -8,7 +8,8 @@
 A dependency injection library in which one module describes every way to assemble an
 application, and all of them can be checked before anything is constructed. It is a Python port of
 the core of [distage](https://izumi.7mind.io/distage/), the dependency injection library of the
-Scala project [Izumi](https://github.com/7mind/izumi).
+Scala project [Izumi](https://github.com/7mind/izumi), and of its role launcher, which makes one
+program of several entrypoints and lets every launch choose among them.
 
 **Status:** version 0.2.0 is a rewrite of the core. It keeps the vocabulary of 0.1.x and is not
 compatible with it: [docs/migration-0.2.md](docs/migration-0.2.md) lists every removed, renamed
@@ -708,6 +709,8 @@ disconnect
   reverse order, and a `ProvisioningError` with the key and the binding is raised from the failure.
 - `Lifecycle.from_generator(fn)` takes a generator function that yields the component once, as the
   quickstart does; `Lifecycle.pure(value)` and `Lifecycle.from_factory(fn)` have nothing to release.
+- Closing again does nothing. A `close()` from another thread waits until the releases of the
+  first are done; a release function that closes its own locator returns at once.
 - A locator that is garbage-collected without having been closed releases nothing and emits a
   `ResourceWarning` if it holds something.
 
@@ -861,7 +864,8 @@ runs. The module is planned and verified together with the application, under th
 activation, so a missing binding inside a subcontext is found before the first request. A local
 dependency is supplied by the caller of every run with `provide` and is never looked for outside.
 `produce_run(fn)` is the short form of the `with` block, and `produce_async` and
-`produce_run_async` are for runs that need an event loop.
+`produce_run_async` are for runs that need an event loop. The module of a subcontext may bind
+subcontexts of its own; nesting deeper than about a thousand levels is not supported.
 
 ### Factories
 
@@ -1102,12 +1106,171 @@ would give, computed without enumerating them. A report lists
   complete activation to reproduce it;
 - the bindings that could apply and are never selected. They fail verification unless
   `allow_unused=True` is given;
-- whether the work stopped at its `budget`. An incomplete report is not a success.
+- whether the work stopped at its `budget`. An incomplete report is not a success. The budget
+  counts pairs of a key and a partial activation; one that is not positive is refused with
+  `ValueError`.
 
 `report.raise_if_failed()` raises `VerificationError`; one line in a test keeps an assembly that
 nobody ran lately from breaking unnoticed. The activation of the input restricts what is verified:
 `PlannerInput([module], roots, Activation(Mode.Prod))` verifies the activations that have
 `mode:prod`.
+
+## Roles
+
+An application often has several entrypoints: a server, a migration, a one-off report. The
+package `izumi.distage.roles` puts them into one program and lets every launch choose which of
+them to run, as the role launcher of distage-framework does. A role is a component that is started
+from the command line: a task does its work and ends, a service runs until the application is
+stopped.
+
+```python
+import enum
+import io
+from collections.abc import Iterator
+
+from izumi.distage import Activation, Axis, Lifecycle, cli
+from izumi.distage.roles import (
+    BUNDLED_ROLES,
+    RoleAppMain,
+    RoleDescriptor,
+    RoleModuleDef,
+    RoleOutput,
+    RoleService,
+    RoleTask,
+    Stop,
+)
+
+
+class Repo(Axis):
+    Prod = enum.auto()
+    Dummy = enum.auto()
+
+
+class Database:
+    """A component that both roles use."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+def connect(output: RoleOutput) -> Iterator[Database]:
+    print("connect to postgres", file=output.stream)
+    yield Database("postgres")
+    print("disconnect from postgres", file=output.stream)
+
+
+class Migrate(RoleTask):
+    """A task: it does its work and ends."""
+
+    descriptor = RoleDescriptor("migrate", doc="bring the schema to a version", free_args=True)
+
+    def __init__(self, database: Database, output: RoleOutput) -> None:
+        self.database = database
+        self.output = output
+
+    def start(self, args: cli.EntrypointArgs) -> None:
+        version = " ".join(args.free_args)
+        print(f"migrate {self.database.name} to version {version}", file=self.output.stream)
+
+
+LISTEN = cli.arg("listen", "the address to listen on", "<host:port>", short="l")
+
+
+class Api(RoleService):
+    """A service: it runs until the application is stopped."""
+
+    descriptor = RoleDescriptor("api", doc="serve the API", options=cli.ParserDef(LISTEN))
+
+    def __init__(self, database: Database, output: RoleOutput) -> None:
+        self.database = database
+        self.output = output
+
+    async def start(self, args: cli.EntrypointArgs) -> Stop:
+        address = args.find_value(LISTEN)
+        where = "the default address" if address is None else address.value
+        print(f"serve {self.database.name} on {where}", file=self.output.stream)
+        return self.stop
+
+    async def stop(self) -> None:
+        print("stop serving", file=self.output.stream)
+
+
+# The roles are declared next to the components they use.
+module = RoleModuleDef()
+module.make_role(Migrate)
+module.make_role(Api)
+module.make(Database).tagged(Repo.Prod).using().from_resource(Lifecycle.from_generator(connect))
+module.make(Database).tagged(Repo.Dummy).using().value(Database("memory"))
+module.include(BUNDLED_ROLES)  # :help, :all-tasks, :all-roles
+
+shop = RoleAppMain(module, name="shop", default_activation=Activation(Repo.Dummy))
+
+# One launch runs the roles that its command line names. In a program this is
+#
+#     if __name__ == "__main__":
+#         shop.main()
+#
+# and the command line is
+#
+#     shop -u repo:prod :migrate 42 :api --listen=:8080
+shop.run(
+    ["-u", "repo:prod", ":migrate", "42", ":api", "--listen=:8080"],
+    stderr=io.StringIO(),  # leave the log of the launcher out
+    exit_immediately=True,  # do not wait for a signal
+)
+```
+
+<!-- output -->
+```text
+connect to postgres
+migrate postgres to version 42
+serve postgres on :8080
+stop serving
+disconnect from postgres
+```
+
+- **One plan for the launch.** The roles named on the command line are the roots of one plan. The
+  database above is connected once for both roles, and a launch of `:migrate` alone constructs
+  nothing of the API.
+- **Order.** Tasks run first, in the order of the command line; then the services start. On SIGINT
+  or SIGTERM (under `main`), on a cancellation of the launch, or when a component asks for it
+  through the `ShutdownInitiator`, the services are stopped in reverse and everything acquired is
+  released. The same happens when a task or a service fails, and the launch raises the failure;
+  `main` prints it and exits with status 1.
+- **Plain or async.** `start` and what stops a service may be plain or `async def`. A launch runs
+  in one event loop; `run_async` is the launch for a caller that has one already.
+- **The command line.** Options of the application come first, then a section per role:
+  `shop [options] :role [options] [-- free arguments] :role ...`. The launcher understands
+  `-u axis:choice` (repeatable), `-ll level` and `-lf text|json` for the log. An application
+  declares further options with `RoleAppMain(..., options=...)`, a role in its descriptor. An
+  option that nobody declared is an error, as are free arguments for a role that takes none, an
+  unknown role and an unknown choice.
+- **The log.** A launch configures the root logger of the process for its duration: one handler
+  that writes to the standard error, at the level of `-ll`. That is the one global effect of a
+  launch, and it is undone when the launch ends. Components log through loggers that are injected
+  automatically.
+- **Bundled roles.** `BUNDLED_ROLES` adds `:help`, which prints the options, the roles and the
+  axes, and `:all-tasks` and `:all-roles`.
+- **Checked in a test.** `RoleAppMain.check` verifies that every role can be assembled under every
+  activation, without starting anything. It can leave roles out (`roles="* -experimental"`) and
+  exclude combinations of choices that the application does not support
+  (`exclude_activations="repo:dummy world:real"`).
+
+<!-- continues -->
+```python
+def test_wiring() -> None:
+    shop.check().raise_if_failed()
+
+
+test_wiring()
+```
+
+The package `izumi.distage.cli` is the parser of that command line. It parses 34,425 recorded
+command lines as the parser of the Scala launcher does and renders the same help text.
+[docs/roles.md](docs/roles.md) describes a launch step by step, what happens on every kind of
+failure and of cancellation, and the differences from upstream and from Gore; the main ones are
+that roles come from the module instead of from scanned plugins, that there are no configuration
+files, and that undeclared options are errors.
 
 ## Static typing
 
@@ -1185,6 +1348,9 @@ Deliberate differences from Scala distage:
 6. Modifications apply in the order of their definition.
 7. Effect types are replaced by `async def` and one event loop.
 
+The role launcher and its command-line parser are ported from distage-framework, through Gore;
+see [Roles](#roles) above and [docs/roles.md](docs/roles.md) for their differences.
+
 Deliberate differences from Gore:
 
 | | Gore | Here |
@@ -1197,6 +1363,7 @@ Deliberate differences from Gore:
 | Async | none | async providers and resources through `produce_async` |
 | Failures | error values | exceptions |
 | Named dependencies | `AnnotateArg`, or a struct with tags | `Annotated[T, Id("name")]`, or `annotate_arg` |
+| Roles | `MakeTask` and `MakeService` with a descriptor; `Start` takes a context | classes with a `descriptor` attribute; `start` and stop functions may be `async def` |
 
 Not ported: resolution of cycles by proxies, auto-sets, locator privacy, integration checks,
 by-name parameters, automatic implementations of abstract classes, configuration binding, plugins
@@ -1234,12 +1401,13 @@ explicit configuration axes.
 | Releases | A failure injected at every provider call of random plans, as an exception and as an interrupt, synchronously and in an event loop; the test requires at least 600 plans and 3,000 injected failures | `tests/provision/test_failure_injection.py` |
 | Subcontexts | The tests of upstream `SubcontextTest` that do not concern effect types, transcribed | `tests/planner/test_subcontexts.py`, `tests/provision/test_subcontexts.py` |
 | Command-line parser | 34,425 recorded answers of the Scala parser, and the help it renders for 6 schemas, byte for byte | `tests/conformance/clicorpus/` |
-| The defects of 0.1.8 | Every defect that the review of 0.1.8 reproduced and that concerns the core, as a test of the correct behaviour | `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py` |
+| Role launcher | The tests of Gore's launcher, which transcribe those of upstream `RoleAppTest` that are in scope; every row of the table of failures with plain and with `async def` roles; cancellation at every stage; and two programs run as processes that are stopped by SIGINT and by SIGTERM | `tests/roles/`, `tests/docs/test_shop_launcher.py` |
+| The defects of 0.1.8 | The defects that the review of 0.1.8 reproduced, each as a regression test of the correct behaviour that is named after the identifier of the defect in the review (`test_a1_...`, `test_h2_...`): 61 test functions, counted with `grep -c "^def test_" tests/*/test_old_defects.py` | `tests/definition/test_old_defects.py`, `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py`, `tests/roles/test_old_defects.py` |
 | Determinism | One module planned in processes with different hash seeds | `tests/planner/test_old_defects.py` |
 | Static types | Files of assignments that type-check only if the DSL infers what it should, under mypy for Python 3.12 and 3.14 and under pyright | `tests/**/typing_cases.py` |
 | Interpreters | The whole suite on Python 3.12, 3.13 and 3.14; a warning fails a test | `uv run python scripts.py matrix` |
 | The tests themselves | A fixed list of 462 single changes to the library, each of which the tests must notice | `uv run python scripts.py mutants` |
-| These documents | The 32 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared | `tests/docs/` |
+| These documents | The 44 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared | `tests/docs/` |
 
 The numbers of this table are constants of the tests named beside them, and
 `tests/docs/test_numbers.py` compares the table with those constants.
@@ -1275,7 +1443,18 @@ executes its plan.
   resources. Its tests in `tests/docs/test_shop.py` assemble it for production, for an integration
   test and for a unit test, verify every assembly, and show a broken variant with its
   counterexample.
+  It is also a role application ([`launcher.py`](examples/shop/launcher.py)) with a service, two
+  tasks and options of its own; `tests/docs/test_shop_launcher.py` launches it and runs it as a
+  program that a signal stops.
 - [`examples/benchmark.py`](examples/benchmark.py): the measurements of the section above.
+
+```sh
+python -m examples.shop :help
+python -m examples.shop :seed alice:100 bob:200              # place two orders and end
+python -m examples.shop :api --listen=127.0.0.1:8080         # serve until interrupted
+python -m examples.shop -u repo:prod :seed alice:100 :api    # seed, then serve from the same repository
+python -m examples.shop -u world:real --payments-url=http://127.0.0.1:9000 :health  # needs a payment service there
+```
 
 ## Development
 
@@ -1294,6 +1473,7 @@ uv run python scripts.py dist       # build the distributions and check what the
 | Document | Content |
 | --- | --- |
 | [docs/activation-semantics.md](docs/activation-semantics.md) | The specification: selection, sets, weak references, optional dependencies, reachability, roots, subcontexts, verification, differences from upstream |
+| [docs/roles.md](docs/roles.md) | Roles and the launcher: the command line, what a launch does, failures, cancellation, the log, the wiring check, differences from upstream and from Gore |
 | [docs/architecture.md](docs/architecture.md) | Phases, modules of the package, the path from a definition to a component |
 | [docs/design-decisions.md](docs/design-decisions.md) | Decisions, rejected alternatives, limits |
 | [docs/upstream-reference.md](docs/upstream-reference.md) | Upstream revisions, the origin of the recorded corpora, licences |
@@ -1308,6 +1488,8 @@ uv run python scripts.py dist       # build the distributions and check what the
   oracle and by directed tests instead.
 - Subcontexts nested deeper than about a thousand levels are not supported: the plan of a
   subcontext is built and rendered by recursion over the nesting.
+- The role launcher reads no configuration files; an application declares options of its command
+  line instead. A launch configures the root logger of the process while it runs.
 - A type alias declared with `type` that has parameters (`type Pair[T] = ...`) cannot be applied in
   a key.
 - A set is a built-in `set`: its members must be hashable, and it has no order.

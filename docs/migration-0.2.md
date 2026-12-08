@@ -617,17 +617,73 @@ __main__.Audited / __main__.audit
 
 ## Roles
 
-The role launcher is rewritten after the launcher of Gore and of distage-framework.
+The role launcher is rewritten after the launcher of Gore and of distage-framework;
+[roles.md](roles.md) describes it. The names are no longer exported from `izumi.distage`.
 
 | 0.1.8 | 0.2.0 |
 | --- | --- |
-| `from izumi.distage import RoleAppMain, RoleTask, RoleService, EntrypointArgs` | `from izumi.distage.roles import RoleAppMain, RoleDescriptor, RoleModuleDef, RoleService, RoleTask`; `from izumi.distage.cli import EntrypointArgs` |
-| `id = "hello"` as a class attribute | `descriptor = RoleDescriptor(id="hello")` |
-| `ModuleDef().makeRole(Hello)` | `RoleModuleDef().make_role(Hello)` |
-| `RoleAppMain()`, `.add_module(m)`, `.with_activation(a)` | `RoleAppMain(m, ..., default_activation=a)` |
-| `args.raw_args` | `args.free_args`, and declared options through `args.find_value(...)` |
-| the arguments of a role were whatever followed its name | the command line of distage: options of the application, then `:role [options] [-- free arguments]`; an option that nobody declared is an error |
-| an unknown role printed a message and the program exited with status 0 | the launch fails with status 1 and lists the roles there are |
-| no role on the command line printed a message, status 0 | an error, unless the application has required roles |
+| `from izumi.distage import RoleAppMain, RoleTask, RoleService, RoleDescriptor, EntrypointArgs` | `from izumi.distage.roles import RoleAppMain, RoleDescriptor, RoleModuleDef, RoleService, RoleTask`; `from izumi.distage import cli` for `cli.EntrypointArgs` |
+| `id = "hello"` as a class attribute | `descriptor = RoleDescriptor("hello")`, with the documentation, the options and `free_args` of the role |
+| `RoleDescriptor`: an abstract class that nothing used | a value: `id`, `doc`, `notes`, `options`, `free_args` |
+| `ModuleDef().makeRole(Hello)` | `RoleModuleDef().make_role(Hello)`; or `make(Hello).annotated(RoleTag.of(Hello))...` with the ordinary DSL |
+| `RoleAppMain()`, `.add_module(m)`, `.with_activation(a)` | `RoleAppMain(m, ..., name=..., default_activation=a)`: an immutable value |
+| `app.main()` | the same; `app.run(argv)` and `await app.run_async(argv)` raise instead of exiting, for tests and for callers with an event loop |
+| `EntrypointArgs(role_id, raw_args)` | `cli.EntrypointArgs(raw, flags, values, free_args)`; `args.raw_args` is `args.free_args`, and declared options are read with `args.find_value(option)` and `args.has_flag(option)` |
+| `parse_role_args`, `RoleInvocation` | `cli.parse`, `cli.RoleArgs` |
+| the arguments of a role were whatever followed its name; what preceded the first role was ignored | the command line of distage: options of the application, then `:role [options] [-- free arguments]`; an option that nobody declared and free arguments for a role without `free_args=True` are errors |
+| an activation could only be given in the program | `-u axis:choice` on the command line replaces the default on its axis |
+| an unknown role printed a message and the program exited with status 0 | the launch fails with `RoleAppError`, lists the roles there are, and `main` exits with status 1 |
+| no role on the command line printed a message, status 0 | an error, unless the application has `required_roles` |
 | a plan and a locator per role; nothing was released | one plan for the launch: the roles share their components, tasks run before services, and everything is released at the end |
-| `RoleTask` and `RoleService` behaved alike | a service's `start` returns what stops it; services run until the application is stopped |
+| `RoleTask` and `RoleService` behaved alike; the result of `start` was dropped | a task ends; a service's `start` returns what stops it, and the launch waits until it is stopped by a signal, a cancellation or the `ShutdownInitiator` |
+| a role that raised ended the program with a traceback, without releasing | the launch stops what runs, releases, and fails with `the task :name failed: ...`; `main` prints that and exits with status 1 |
+| logging was left to `logging.basicConfig` in the program | a launch configures the root logger for its duration (`-ll`, `-lf`) and restores it afterwards |
+
+<!-- fragment -->
+```python
+# 0.1.8
+class HelloTask(RoleTask):
+    id = "hello"
+
+    def start(self, args: EntrypointArgs) -> None:
+        print(f"Hello, {args.raw_args[0] if args.raw_args else 'World'}!")
+
+module = ModuleDef()
+module.makeRole(HelloTask)
+app = RoleAppMain()
+app.add_module(module)
+app.main()  # python app.py :hello Alice
+```
+
+<!-- continues -->
+```python
+# 0.2.0
+import io
+
+from izumi.distage import cli
+from izumi.distage.roles import RoleAppError, RoleAppMain, RoleDescriptor, RoleModuleDef, RoleTask
+
+
+class HelloTask(RoleTask):
+    descriptor = RoleDescriptor("hello", doc="greet somebody", free_args=True)
+
+    def start(self, args: cli.EntrypointArgs) -> None:
+        print(f"Hello, {args.free_args[0] if args.free_args else 'World'}!")
+
+
+roles = RoleModuleDef()
+roles.make_role(HelloTask)
+app = RoleAppMain(roles, name="app")
+# app.main() in a program: python app.py :hello Alice
+app.run([":hello", "Alice"], stderr=io.StringIO())
+try:
+    app.run([":goodbye"], stderr=io.StringIO())
+except RoleAppError as error:
+    print(str(error).splitlines()[0])
+```
+
+<!-- output -->
+```text
+Hello, Alice!
+unknown roles: goodbye
+```
