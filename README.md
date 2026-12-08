@@ -12,8 +12,8 @@ Scala project [Izumi](https://github.com/7mind/izumi), and of its role launcher,
 program of several entrypoints and lets every launch choose among them.
 
 **Status:** version 0.2.0 is a rewrite of the core. It keeps the vocabulary of 0.1.x and is not
-compatible with it: [docs/migration-0.2.md](docs/migration-0.2.md) lists every removed, renamed
-and changed name and every changed behaviour. The API can still change before 1.0. The rewrite was
+compatible with it: [docs/migration-0.2.md](docs/migration-0.2.md) lists what was removed,
+renamed and changed, names and behaviour. The API can still change before 1.0. The rewrite was
 written with AI coding agents; what stands behind it are the checks listed under
 [How it was checked](#how-it-was-checked), not years of use in production. It needs Python 3.12 or
 later and has no runtime dependency.
@@ -145,8 +145,9 @@ What happened:
 - `verify` found that the production variant cannot be assembled. It names the missing component,
   the chain of dependencies that leads to it, the binding that needs it and an activation that
   reproduces the failure. `connect` was not called to find this out.
-- `produce_run` with `repo:dummy` constructed two components. `Config` and `Postgres` are not part
-  of that plan, so they were neither constructed nor required.
+- `produce_run` with `repo:dummy` made two components, the in-memory repository and the service.
+  The `Config`, a value that the program constructed itself when it wrote the module, is not part
+  of that plan and is not used, and `connect` is not called: no `Postgres` is ever constructed.
 - `produce_run` with `repo:prod` connected, served and disconnected: what a resource acquires is
   released when the run ends, in the reverse order of acquisition.
 
@@ -178,9 +179,9 @@ from izumi.distage import Injector, ModuleDef, PlannerInput
 | Locator | The components that executing a plan produced | `Injector.produce`, `get`, `close` |
 | Report | Whether every activation gives a plan | `Injector.verify` |
 
-A plan is computed from declarations alone. A functoid has no way to ask for a component while it
-runs, so everything a constructor needs is known before it is called. That is what makes it
-possible to plan, to leave out what the roots do not need, and to verify.
+A plan is computed from declarations alone. The library hands a provider nothing through which it
+could ask for a component while it runs, so what a constructor needs is known before it is called.
+That is what makes it possible to plan, to leave out what the roots do not need, and to verify.
 
 ## Definitions
 
@@ -261,13 +262,13 @@ make Users {repo:dummy} := ref MemoryUsers (example.py:55)
 make Users@audit := __main__.MemoryUsers() (example.py:56)
 ```
 
-Every form of the DSL:
+The forms of the DSL:
 
 | Form | Meaning |
 | --- | --- |
 | `make(T)` | starts the binding of the key of `T`; `make(Annotated[T, Id("n")])` is `make(T).named("n")` |
 | `.named("n")` | the key has a name: a second component of one type |
-| `.tagged(Repo.Prod, ...)` | the binding applies only when the activation has these choices |
+| `.tagged(Repo.Prod, ...)` | the binding is conditional on these choices: an activation with another choice on one of their axes drops it; see "Which binding is selected" |
 | `.aliased(U)`, `.aliased(U, "n")` | the same component is available under another key as well |
 | `.annotated(value, ...)` | attaches values that planning ignores and tools read from `Binding.annotations` |
 | `.using().value(x)` | a value that exists already |
@@ -287,8 +288,8 @@ Every form of the DSL:
 | `include(m)` | adds the bindings of another module at this position |
 | `freeze()` | the immutable `Module` of what is defined so far |
 
-`ModuleDef` is the only builder. Everything it produces is an immutable value: `Module`, `Binding`,
-`DIKey`, `Activation`, `Roots`, `PlannerInput`, `Plan`. Modules compose with `Module.of(a, b)`,
+`ModuleDef` is the only builder. `Module`, `Binding`, `DIKey`, `Activation`, `Roots`,
+`PlannerInput` and `Plan` are immutable values. Modules compose with `Module.of(a, b)`,
 `a + b` and `a.overridden_by(b)`, and wherever a module is expected a `ModuleDef` is accepted and
 frozen at that call. A module is usually written as a subclass:
 
@@ -363,13 +364,15 @@ example.py:23: binding of Ticker: __main__.Ticker: the parameter 'clock' has no 
 
 ### Which binding is selected
 
-The bindings of a key whose tags contradict the activation are dropped. Then:
+The bindings of a key whose tags contradict the activation are dropped: those with a tag on an
+axis for which the activation has another choice. Then:
 
-- if one binding is left, it is selected;
-- if several are left, the one whose tags include the tags of all the others is selected, provided
-  the activation satisfies it. So an untagged binding is a default, and a more specific binding
-  overrides a less specific one;
-- if several are left and none is such, they conflict and planning fails;
+- if one binding is left, it is selected, also when one of its axes has no choice yet;
+- if several are left, one of them is selected if the activation satisfies all its tags and its
+  tags are a strict superset of the tags of every other one that is left. So an untagged binding
+  is a default, and a more specific binding overrides a less specific one;
+- if several are left and none is such, they conflict and planning fails. Two bindings with the
+  same tags that are both left conflict, two untagged ones included;
 - if none is left, the key is missing, and planning fails if something requires it.
 
 ```python
@@ -498,8 +501,8 @@ for repo in Repo:
 
 ### Named dependencies
 
-A named dependency is declared in the type of the parameter. `Id` is the only name of this library
-that a constructor mentions, and only where one type has several components.
+A named dependency is declared in the type of the parameter. For that a constructor mentions one
+name of this library, `Id`, and only where one type has several components.
 
 ```python
 from typing import Annotated
@@ -538,9 +541,10 @@ A constructor that cannot be changed is given its names from outside, with
 ### Optional dependencies
 
 A parameter of type `X | None`, or one with a default, is optional. It receives the component of
-its key when some binding of that key applies under the activation, and otherwise nothing: its
-default, or `None`. An optional dependency never makes planning fail because the key is missing;
-a conflict among the bindings of the key is still a failure.
+its key when the plan has one, because a binding of the key is selected under the activation or a
+parent locator has the component, and otherwise nothing: its default, or `None`. A key that is missing does not make planning fail when every dependency on it
+is optional; a conflict among the bindings of the key is still a failure, and so is a failure of
+what the selected binding needs in turn.
 
 ```python
 import enum
@@ -585,12 +589,13 @@ NoneType 3
 ### Functoids
 
 A functoid is a callable together with the list of what it needs. `using().type` and
-`using().func` make one from a class or a function by reading the signature: every parameter is a
-dependency on the key of its annotation; `*args` and `**kwargs` are ignored; positional-only
+`using().func` make one from a class or a function by reading the signature: a parameter is a
+dependency on the key of its annotation (automatic loggers and the assisted parameters of
+factories, below, are the exceptions); `*args` and `**kwargs` are ignored; positional-only
 parameters are passed by position and all others by name. String annotations and
 `from __future__ import annotations` work. A parameter without an annotation, or with one that
-cannot be resolved or is not a key, is a `DefinitionError` at the definition: a parameter is never
-skipped.
+cannot be resolved or is not a key, is a `DefinitionError` at the definition: no other parameter
+is skipped silently.
 
 Functoids are values and compose; a composition declares everything its parts need:
 
@@ -703,8 +708,14 @@ disconnect
 ```
 
 - A locator owns what its components acquired. `close()`, or leaving the `with` block, releases
-  everything in the reverse order of acquisition. Every release runs, whatever the others raise;
-  the failures are raised together afterwards as one `ReleaseError`, an `ExceptionGroup`.
+  everything in the reverse order of acquisition. Every release is attempted, whatever the others
+  raise; the exceptions of those that failed are raised together afterwards as one `ReleaseError`,
+  an `ExceptionGroup`. What escapes a release and is no `Exception`, as a `KeyboardInterrupt` or a
+  cancellation, is not a failure of the release: the remaining releases are still attempted, then
+  it propagates as itself, with the failures of the others as notes.
+- A context manager is entered to acquire and left with `__exit__(None, None, None)` to release,
+  and a generator is resumed after its `yield`. Neither sees, nor can suppress, the exception that
+  ended the use of the locator; the same holds for the asynchronous forms.
 - When a constructor fails halfway through a plan, what was acquired before it is released, in
   reverse order, and a `ProvisioningError` with the key and the binding is raised from the failure.
 - `Lifecycle.from_generator(fn)` takes a generator function that yields the component once, as the
@@ -786,7 +797,9 @@ the plan needs an event loop: making Connection is asynchronous. Execute it with
   an event loop before anything runs, instead of handing out a coroutine that nobody awaits.
 - A cancellation of the task that awaits `produce_async` releases what was acquired and
   continues. A cancellation that arrives while an asynchronous release is awaited is delivered to
-  that release; the remaining releases still run, and the cancellation continues afterwards.
+  that release function. If it lets the cancellation escape, the remaining releases are still
+  attempted and the cancellation continues afterwards; if it swallows the cancellation, that ends
+  it, as anywhere in `asyncio`. Nothing is shielded and nothing is retried.
 - A second `aclose()` while the first is in progress returns at once; it does not wait.
 - A resource from an async generator must be released in the event loop that acquired it.
 
@@ -862,15 +875,17 @@ placed r-2 as order 2
 What the module of a subcontext does not bind comes from the application and is shared by all
 runs. The module is planned and verified together with the application, under the same
 activation, so a missing binding inside a subcontext is found before the first request. A local
-dependency is supplied by the caller of every run with `provide` and is never looked for outside.
+dependency is supplied by the caller of every run with `provide` and never falls back to the
+application. A binding of the same key inside the module of the subcontext takes precedence over
+the caller's value, and a value that the plan of the run does not use is not used.
 `produce_run(fn)` is the short form of the `with` block, and `produce_async` and
 `produce_run_async` are for runs that need an event loop. The module of a subcontext may bind
 subcontexts of its own; nesting deeper than about a thousand levels is not supported.
 
 ### Factories
 
-A factory makes a new object on every call. The parameters of the constructor that have
-components are injected once, when the factory is made; the others come from the caller:
+A factory makes a new object on every call. The parameters of the constructor whose keys the
+module binds are injected once, when the factory is made; the others come from the caller:
 
 ```python
 from izumi.distage import Factory, Injector, ModuleDef, PlannerInput
@@ -902,17 +917,33 @@ hello, alice
 hello, bob!
 ```
 
-Which parameters are injected is decided when the plan is made, so the dependencies of a factory
-are in the plan like those of any binding. Too many, unknown, repeated or missing arguments of
-`create` raise `FactoryArgumentError`. What a factory makes belongs to its caller: the locator
-neither shares nor releases it. `create_async` awaits a constructor declared with `async def`.
+Which parameters are injected and which are assisted is decided from the declarations, whatever
+their tags: a parameter is injected when the module has a binding of its key at all, or a parent
+locator has a component of it, and assisted otherwise. So the signature of `create` is the same under every
+activation, and the injected dependencies are in the plan like those of any binding. A key that
+an enclosing subcontext declares as a local dependency counts as bound. If the
+activation contradicts every binding of an injected parameter, the parameter is a missing
+dependency, or absent if it is optional; it does not become an argument of `create`. An unnamed
+`logging.Logger` follows the rule of automatic loggers first, and a dependency added with
+`add_dependency` is never assisted.
+
+Too many, unknown, repeated or missing arguments of `create` raise `FactoryArgumentError`. What a
+factory makes belongs to its caller: the locator neither shares nor releases it. `create_async`
+awaits a constructor declared with `async def`.
 
 ### Automatic loggers
 
-A parameter of type `logging.Logger` without a name, for whose key the module has no binding,
-receives `logging.getLogger(...)` named after the callable that receives it: the logger of a class
-that is bound as an interface is named after the class. A module that binds `logging.Logger` gets
-its own logger everywhere instead.
+A parameter of a provider that is an unnamed `logging.Logger` receives `logging.getLogger(...)`
+named after the callable that receives it, if nothing binds a logger: the logger of a class that
+is bound as an interface is named after the class.
+
+Whether that happens is decided from the declarations, whatever their tags. Any binding of the
+unnamed `logging.Logger` in the module, or a logger in the parent locator, turns every such
+parameter into an ordinary dependency under every activation; a binding that the activation
+contradicts then makes it a missing dependency, not an automatic logger. A named logger
+(`Annotated[logging.Logger, Id("audit")]`) is always an ordinary dependency. The function given to
+`produce_run` follows the same rule; `Locator.run` has no plan to consult and decides by the
+components that exist: the logger of the locator if it has one, else the logger of the function.
 
 ```python
 import logging
@@ -985,9 +1016,9 @@ Injector().produce_run(PlannerInput([for_test]), pay)
 pretended to charge 100
 ```
 
-An override replaces every binding of the key, whatever its tags. Elements of sets and
-modifications accumulate. Without `overridden_by`, the two bindings of `PaymentGateway` would
-conflict: nothing is ever replaced silently.
+An override replaces every `make` binding of the key, whatever its tags, and the declaration of a
+set. Elements of sets and modifications accumulate. Without `overridden_by`, the two bindings of `PaymentGateway` would
+conflict: one binding does not replace another silently.
 
 ## Planning, running, verifying
 
@@ -1036,7 +1067,7 @@ planner_input = PlannerInput([module], Roots.target(Server), Activation(Repo.Dum
 plan = injector.plan(planner_input)
 print(plan)  # the steps, in order, with the positions of the definitions
 
-locator = injector.produce(plan)  # every execution of a plan has its own components
+locator = injector.produce(plan)  # every execution of a plan runs the constructors again
 try:
     server = locator.get(Server)
     print(type(server.users).__name__, locator.has(Config))
@@ -1071,7 +1102,10 @@ Users
   conditions on an axis that the activation leaves open, modifications of a key that nothing
   makes, and dependency cycles.
 - **Parent locators.** `Injector.inherit(locator)` plans and produces on top of an existing
-  locator: a key that the module does not bind is imported from it.
+  locator: a key that the module does not bind is imported from it. The locators produced under a
+  parent, and the runs of its subcontexts, must be closed before the parent. Nothing enforces the
+  order: a child can still read what a closed parent made, so a parent that is closed first hands
+  out released resources.
 
 <!-- continues -->
 ```python
@@ -1099,8 +1133,10 @@ True
 ```
 
 `verify` decides whether planning the roots succeeds under every complete activation that is not
-excluded. The answer is exact: it is the answer that planning under each of those activations
-would give, computed without enumerating them. A report lists
+excluded. When it runs to the end, its failures are exact: they are the failures that planning
+under each of those activations would give, found without enumerating them. `Report.ok` asks for
+more than the absence of failures: it is also false when bindings are unused and that is not
+allowed, and when the budget was exhausted. A report lists
 
 - every distinct failure, as planning reports it, with the partial activation that causes it and a
   complete activation to reproduce it;
@@ -1246,15 +1282,15 @@ disconnect from postgres
   option that nobody declared is an error, as are free arguments for a role that takes none, an
   unknown role and an unknown choice.
 - **The log.** A launch configures the root logger of the process for its duration: one handler
-  that writes to the standard error, at the level of `-ll`. That is the one global effect of a
-  launch, and it is undone when the launch ends. Components log through loggers that are injected
-  automatically.
+  that writes to the standard error, at the level of `-ll`. That is the one global effect of `run`
+  and `run_async`, and it is undone when the launch ends; `main` also handles SIGINT and SIGTERM
+  while it runs. Components log through loggers that are injected automatically.
 - **Bundled roles.** `BUNDLED_ROLES` adds `:help`, which prints the options, the roles and the
   axes, and `:all-tasks` and `:all-roles`.
-- **Checked in a test.** `RoleAppMain.check` verifies that every role can be assembled under every
-  activation, without starting anything. It can leave roles out (`roles="* -experimental"`) and
-  exclude combinations of choices that the application does not support
-  (`exclude_activations="repo:dummy world:real"`).
+- **Checked in a test.** `RoleAppMain.check` verifies that the roles can be assembled under every
+  activation that is not excluded, without starting anything. It can leave roles out
+  (`roles="* -experimental"`) and exclude combinations of choices that the application does not
+  support (`exclude_activations="repo:dummy world:real"`).
 
 <!-- continues -->
 ```python
@@ -1266,7 +1302,8 @@ test_wiring()
 ```
 
 The package `izumi.distage.cli` is the parser of that command line. It parses 34,425 recorded
-command lines as the parser of the Scala launcher does and renders the same help text.
+command lines as the parser of the Scala launcher does, and renders the help of the 6 recorded
+schemas byte for byte as the Scala formatter does.
 [docs/roles.md](docs/roles.md) describes a launch step by step, what happens on every kind of
 failure and of cancellation, and the differences from upstream and from Gore; the main ones are
 that roles come from the module instead of from scanned plugins, that there are no configuration
@@ -1274,8 +1311,9 @@ files, and that undeclared options are errors.
 
 ## Static typing
 
-The package is typed (`py.typed`) and passes `mypy --strict` and pyright in strict mode. The DSL
-carries the types of an application through to the checker:
+The package is typed (`py.typed`) and passes `mypy --strict`, with the one setting described
+below, and pyright in strict mode. The DSL carries the types of an application through to the
+checker:
 
 <!-- fragment -->
 ```python
@@ -1313,18 +1351,19 @@ Two things need to be known:
 
 - Planning and verification call no constructor and acquire nothing.
 - Only what the roots need is planned and constructed. A missing dependency, a conflict or a cycle
-  among bindings that nothing needs does not fail planning. Mistakes in the definitions themselves
-  are raised where they are made.
-- The same input gives the same plan, the same order of construction and the same messages, in
-  every process. Components are constructed after their dependencies and, among those that could
-  come next, in the order of definition.
+  among bindings that the roots do not reach does not fail planning. Mistakes in the definitions
+  themselves are raised where they are made.
+- The same input gives the same plan, with the same text and the same order of construction, in
+  processes with different hash seeds. Components are constructed after their dependencies and,
+  among those that could come next, in the order of definition.
 - What was acquired is released in the reverse order of acquisition: when a locator is closed,
   when a constructor fails halfway, and when the task is cancelled or interrupted. Every release
-  runs, whatever the others raise.
-- Modules, plans and injectors are immutable and may be shared between threads. A locator is
-  read-only once it is returned.
-- There is no recursion whose depth grows with the number of keys: a chain of 20,000 components
-  is planned and verified under Python's default recursion limit.
+  is attempted, whatever the others raise.
+- Modules, plans and injectors are immutable and may be shared between threads. The components of
+  a locator do not change once it is returned; closing it is the one change.
+- There is no recursion whose depth grows with the number of keys. Under Python's default
+  recursion limit the tests plan and verify a chain of 20,000 keys in the solver, plan one of
+  5,000 through the DSL, and produce and release one of 3,000 components.
 
 ## Relation to Scala distage and to the sibling ports
 
@@ -1333,16 +1372,17 @@ solver that holds it and the two recorded corpora that pin it come from
 [Gore](https://github.com/7mind/gore), the Go port, at its commit `742f5dd`. The rule was not
 ported from the documentation: Gore recorded the answers of the released `distage-core` 1.2.25 on
 4,000 generated modules, and they are replayed here as ordinary tests. Of 56,459 cases, 52,885
-agree and 3,574 differ in the one way listed first below; there is no other difference.
+agree and 3,574 differ in the one way listed first below; among those cases there is no other
+difference.
 
 Deliberate differences from Scala distage:
 
 1. A set element or a modification with a condition on an axis that the activation leaves open
    fails planning only if its key is needed. Upstream refuses the whole module.
-2. A key that nothing binds is a planning error, unless a parent locator has it. Upstream plans it
-   as an import.
-3. Verification is exact and works on declared axes: the choices of an axis are the members of its
-   enum, whether or not a binding mentions them.
+2. A key that nothing binds and something requires is a planning error, unless a parent locator
+   has it. Upstream plans it as an import.
+3. Verification is exact about planning failures and works on declared axes: the choices of an
+   axis are the members of its enum, whether or not a binding mentions them.
 4. A binding is identified by its definition: two definitions that look alike are two bindings.
 5. Dependency cycles are errors. There are no proxies.
 6. Modifications apply in the order of their definition.
@@ -1401,39 +1441,50 @@ explicit configuration axes.
 | Releases | A failure injected at every provider call of random plans, as an exception and as an interrupt, synchronously and in an event loop; the test requires at least 600 plans and 3,000 injected failures | `tests/provision/test_failure_injection.py` |
 | Subcontexts | The tests of upstream `SubcontextTest` that do not concern effect types, transcribed | `tests/planner/test_subcontexts.py`, `tests/provision/test_subcontexts.py` |
 | Command-line parser | 34,425 recorded answers of the Scala parser, and the help it renders for 6 schemas, byte for byte | `tests/conformance/clicorpus/` |
-| Role launcher | The tests of Gore's launcher, which transcribe those of upstream `RoleAppTest` that are in scope; every row of the table of failures with plain and with `async def` roles; cancellation at every stage; and two programs run as processes that are stopped by SIGINT and by SIGTERM | `tests/roles/`, `tests/docs/test_shop_launcher.py` |
-| The defects of 0.1.8 | The defects that the review of 0.1.8 reproduced, each as a regression test of the correct behaviour that is named after the identifier of the defect in the review (`test_a1_...`, `test_h2_...`): 61 test functions, counted with `grep -c "^def test_" tests/*/test_old_defects.py` | `tests/definition/test_old_defects.py`, `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py`, `tests/roles/test_old_defects.py` |
+| Role launcher | The tests of Gore's launcher, which transcribe those of upstream `RoleAppTest` that are in scope; every row of the table of failures with plain and with `async def` roles; a cancellation before the launch starts, while a component is made, while a task runs, between two roles, while a service starts, while the services run, and during the stops and the releases; and two programs run as processes that are stopped by SIGINT and by SIGTERM | `tests/roles/`, `tests/docs/test_shop_launcher.py` |
+| The defects of 0.1.8 | Regression tests of the correct behaviour for the defects that the review of 0.1.8 reproduced, each named after the identifier of its defect in the review (`test_a1_...`, `test_h2_...`): 61 test functions, counted with `grep -c "^def test_" tests/*/test_old_defects.py` | `tests/definition/test_old_defects.py`, `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py`, `tests/roles/test_old_defects.py` |
 | Determinism | One module planned in processes with different hash seeds | `tests/planner/test_old_defects.py` |
 | Static types | Files of assignments that type-check only if the DSL infers what it should, under mypy for Python 3.12 and 3.14 and under pyright | `tests/**/typing_cases.py` |
-| Interpreters | The whole suite on Python 3.12, 3.13 and 3.14: 1,198 tests pass on 3.12 and on 3.13 and 1,201 on 3.14, where fewer are skipped. A warning fails a test | `uv run python scripts.py matrix` |
+| Interpreters | The whole suite on Python 3.12, 3.13 and 3.14; a warning fails a test | `uv run python scripts.py matrix` |
 | The tests themselves | A fixed list of 602 single changes to the library, each of which the tests must notice | `uv run python scripts.py mutants` |
-| These documents | The 44 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared | `tests/docs/` |
+| These documents | 44 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared; the blocks marked as fragments are only compiled | `tests/docs/` |
 
-The numbers of this table are constants of the tests named beside them, and
-`tests/docs/test_numbers.py` compares the table with those constants.
+`tests/docs/test_numbers.py` compares the numbers of six rows with what the tests hold: the
+constants that the tests of the rows "Selection of bindings", "Verification", "Releases" and
+"Command-line parser" assert, the number of test functions in the files of "The defects of
+0.1.8", the length of the list of mutants, and the number of blocks that `tests/docs/` runs. The
+other rows state no number.
+
+No test asserts how many tests there are. On 8 December 2026, `uv run python scripts.py matrix`
+ended with `1199 passed, 4 skipped` on Python 3.12 and on 3.13 and with `1202 passed, 1 skipped`
+on 3.14, and `uv run python scripts.py mutants` with
+`602 mutants: 602 killed, 0 survived, 0 invalid`.
 
 ## Performance
 
-One run of `uv run python examples/benchmark.py` on one shared machine (Xeon Platinum 8468,
-CPython 3.13.7), on generated modules in which three keys in ten have a binding per choice of
-some axis; each time is the best of the repetitions within that run. They show orders of
-magnitude, nothing more.
+[`examples/benchmark.py`](examples/benchmark.py) measures planning, verification and provisioning
+on generated modules in which three keys in ten have a binding per choice of some axis, and one
+constructor call. This is [`examples/benchmark.txt`](examples/benchmark.txt), the output of one
+run of `uv run python examples/benchmark.py > examples/benchmark.txt` on 8 December 2026, with
+CPython 3.13.7 on one shared machine (Xeon Platinum 8468); each time is the best of the
+repetitions within that run:
 
-| Operation | Size | Time |
-| --- | --- | --- |
-| `plan` | 1,000 keys | 29 ms |
-| `plan` | 10,000 keys | 0.40 s |
-| `verify` | 1,000 keys, 8 axes of 3 choices (6,561 activations) | 0.16 s |
-| `verify` | 10,000 keys, 12 axes of 3 choices (531,441 activations) | 1.4 s |
-| `produce` and `close` | 776 components | 2.4 ms |
-| `produce` and `close` | 8,017 components | 35 ms |
-| One constructor call | through its functoid / direct | 0.9 µs / 0.15 µs |
+<!-- quotes examples/benchmark.txt -->
+```text
+Python 3.13.7 (CPython), linux
+   100 keys, 4 axes of 2 choices (16 activations): plan 1.9 ms, verify 2.0 ms (89 pairs examined), produce and close 87.3 us (30 components)
+ 1,000 keys, 8 axes of 3 choices (6,561 activations): plan 29.1 ms, verify 161.7 ms (20,469 pairs examined), produce and close 2.4 ms (776 components)
+10,000 keys, 12 axes of 3 choices (531,441 activations): plan 441.9 ms, verify 1.48 s (153,587 pairs examined), produce and close 32.8 ms (8,017 components)
+one constructor call: 900 ns through its functoid, 151 ns direct
+```
+
+One run on one machine shows orders of magnitude, nothing more. The file is not produced by the
+tests: the test of the documents only keeps this quotation equal to it.
 
 The cost of verification depends on the module, not on the number of activations. A module can be
 built that makes it exponential in the number of axes; `budget` turns that into an incomplete
-report. Planning is done once per assembly and construction once per component, so neither is on
-the path of a request; a subcontext is planned with the application, and a run of it only
-executes its plan.
+report. A plan is made once per call of `plan`, and a provider runs once per execution of a plan;
+a subcontext is planned with the application, and a run of it only executes its plan.
 
 ## Examples
 
@@ -1446,7 +1497,8 @@ executes its plan.
   It is also a role application ([`launcher.py`](examples/shop/launcher.py)) with a service, two
   tasks and options of its own; `tests/docs/test_shop_launcher.py` launches it and runs it as a
   program that a signal stops.
-- [`examples/benchmark.py`](examples/benchmark.py): the measurements of the section above.
+- [`examples/benchmark.py`](examples/benchmark.py): the measurements of the section above, with
+  the output of one run in [`examples/benchmark.txt`](examples/benchmark.txt).
 
 ```sh
 python -m examples.shop :help
@@ -1484,8 +1536,8 @@ uv run python scripts.py dist       # build the distributions and check what the
 - Provisioning is sequential: components are constructed one after another, also in an event loop.
 - Dependency cycles are rejected, not resolved.
 - The recorded corpus covers bindings, set elements and modifications in small acyclic modules. It
-  does not cover subcontexts, optional dependencies or weak references, which are checked by the
-  oracle and by directed tests instead.
+  does not cover subcontexts, optional dependencies or weak references, which are checked by
+  directed tests and, in the solver, by the oracle instead.
 - Subcontexts nested deeper than about a thousand levels are not supported: the plan of a
   subcontext is built and rendered by recursion over the nesting.
 - The role launcher reads no configuration files; an application declares options of its command

@@ -29,23 +29,23 @@ where a `Lifecycle[Repository]` is expected. mypy is run for Python 3.12 and for
 differences of this kind.
 
 **mypy needs one setting.** mypy refuses an abstract class or a protocol where `type[T]` is
-expected, and a key is often one. The project, and every user who checks with mypy, disables the
-error code `type-abstract`. The alternative, a second set of signatures that take `object`, would
+expected, and a key is often one. The project disables the error code `type-abstract`, and so
+does a user who checks with mypy and uses such keys. The alternative, a second set of signatures that take `object`, would
 give up the inference of `locator.get(Service)`.
 
 ## Definitions
 
-**Mistakes are raised where they are made.** Every method of the DSL validates its arguments at
-once and raises `DefinitionError` with the position of the caller. Gore collects such mistakes and
+**Mistakes are raised where they are made.** The methods of the DSL validate their arguments at
+the call and raise `DefinitionError` with the position of the caller. Gore collects such mistakes and
 returns them from `Validate` and `Plan`, because a Go module is a package-level value and a panic
 there would take the program down before `main`. In Python an exception with a traceback that ends
 at the user's line is what a reader expects, and a module that could be built with a faulty
 definition inside would need every later phase to check for it.
 
-**One builder, and values everywhere else.** `ModuleDef` is the only object that changes. `Module`,
-`Binding`, `DIKey`, `Activation`, `Roots`, `PlannerInput`, `Plan`, `Step`, `Functoid`, `Lifecycle`,
-issues and reports are frozen dataclasses with tuples and frozensets inside, and they take
-snapshots of the containers they are given. Version 0.1.8 declared its builder frozen and mutated
+**One builder, and values everywhere else.** Of the objects that describe an application,
+`ModuleDef` is the only one that changes. `Module`, `Binding`, `DIKey`, `Activation`, `Roots`,
+`PlannerInput`, `Plan`, `Step`, `Functoid`, `Lifecycle`, issues and reports are frozen
+dataclasses; bindings, plans, issues and reports take snapshots of the containers they are given. Version 0.1.8 declared its builder frozen and mutated
 it through `object.__setattr__`.
 
 **A definition is registered when it is started.** `module.make(Service)` without an
@@ -84,18 +84,19 @@ modules added to one set overwrote each other (`test_g2_elements_from_two_module
 
 **One key class.** `DIKey` is the type form and an optional name. `InstanceKey` and
 `SetElementKey` of 0.1.x are gone: a set is the key of `set[T]`, a factory the key of `Factory[X]`,
-a subcontext the key of `Subcontext[T]`. Every spelling of one type is one key (`typing.List[X]`
-and `list[X]`), and what cannot be a key is refused with the reason: `None`, `Any`, `object`, a
+a subcontext the key of `Subcontext[T]`. The aliases of `typing` and the types they stand for
+are one key (`typing.List[X]` and `list[X]`), and what cannot be a key is refused with the reason: `None`, `Any`, `object`, a
 union, a type variable, a string.
 
 ## Functoids
 
-**Dependencies are declared, never asked for.** A functoid is a callable with the list of what it
-needs. No provider receives a locator, and there is no `flat_map`: what a computation needs must
+**Dependencies are declared, not asked for.** A functoid is a callable with the list of what it
+needs. The library passes no provider a locator, and there is no `flat_map`: what a computation needs must
 not depend on a value that exists only at provisioning.
 
-**A parameter is never skipped.** A parameter without an annotation, with one that cannot be
-resolved, or with one that is not a key is a `DefinitionError` at the definition. 0.1.8 dropped
+**No parameter is skipped silently.** A parameter without an annotation, with one that cannot be
+resolved, or with one that is not a key is a `DefinitionError` at the definition; only `*args` and
+`**kwargs` are left out, as is what a `functools.partial` has bound. 0.1.8 dropped
 such parameters, so a class in a module with `from __future__ import annotations` got no
 dependencies at all and failed with a `TypeError` when it was constructed.
 
@@ -114,7 +115,7 @@ shifted the arguments when an optional parameter was skipped
 `async def`. `Plan.is_async` can therefore be computed without running anything, and the
 synchronous producer refuses such a plan before it acquires anything. A plain function that
 returns a coroutine is an error when it is called, and so is a release function that returns an
-awaitable: nothing is awaited by guess and no coroutine is dropped. In 0.1.8 the synchronous
+awaitable: the core awaits nothing by guess and drops no coroutine. In 0.1.8 the synchronous
 producer handed out the coroutine object as the component
 (`test_c4_the_synchronous_producer_refuses_asynchronous_providers`).
 
@@ -138,7 +139,7 @@ provisioning. The injector knows its parent locator, so the planner can tell an 
 mistake. `verify` takes `provided` for keys that will come from outside.
 
 **`Roots.everything()` is the default, and its roots are optional.** `PlannerInput([module])`
-plans every key of the module, as in 0.1.x. Under an activation some keys have no binding left;
+makes every key of the module a root, as in 0.1.x. Under an activation some keys have no binding left;
 with required roots every module with a binding per choice of an axis would fail under every
 activation. So the roots of "everything" are optional: a key that the activation leaves without a
 binding is absent, a key that something requires is still missing, and a conflict is still a
@@ -149,16 +150,20 @@ usually a design mistake that a factory or a subcontext expresses better.
 
 **The order of construction is defined.** Every step comes after its dependencies; among the steps
 that could come next, the one that the module defines first. Elements of a set and modifications
-are applied in the order of their definition. Nothing iterates over a `set` without sorting, so the
-plan and every message are the same in every process; 0.1.8 iterated over a set of roots and gave
-two different object graphs for one program
-(`test_a11_the_same_input_gives_the_same_plan_in_every_process`).
+are applied in the order of their definition. Where the planner reads a `frozenset`, the tags of a
+binding for instance, it sorts first, so the plan and its text are the same in processes with
+different hash seeds; 0.1.8 iterated over a set of roots and gave two different object graphs for
+one program (`test_a11_the_same_input_gives_the_same_plan_in_every_process`).
 
-**No recursion over keys.** Python allows about a thousand frames. The walk of the solver, the
-ordering of a plan and the search for cycles use explicit stacks; a chain of 20,000 keys is
-planned, verified and produced under the default limit
-(`test_a_chain_of_20000_keys_is_planned_and_verified_within_the_default_recursion_limit`,
-`test_a_long_chain_is_produced_and_released_without_deep_recursion`). Recursion is used where its
+**No recursion over keys.** Python allows a thousand frames by default. The walk of the solver,
+the ordering of a plan and the search for cycles use explicit stacks. Three tests hold the port to
+it under the default limit, each with its own length of chain: the solver plans and verifies
+20,000 keys
+(`test_a_chain_of_20000_keys_is_planned_and_verified_within_the_default_recursion_limit`); the
+planner plans 5,000 components through the DSL, renders the plan and reports a missing binding at
+the end of the chain (`test_b21_a_long_chain_is_planned_without_deep_recursion`); and provisioning
+produces and releases 3,000 components
+(`test_a_long_chain_is_produced_and_released_without_deep_recursion`). Recursion is used where its
 depth is the nesting of subcontexts, which bounds that nesting at about a thousand levels.
 
 ## Verification
@@ -211,22 +216,34 @@ protocol of its own.
 `close`, `aclose`, `with`, `async with`. In 0.1.8 a locator had no `close`; only `run` released,
 and two runs on one locator released twice.
 
-**An exception of a provider is a `ProvisioningError`.** By the time it is raised, everything that
-was acquired has been released, and the error carries the key and the binding and is raised
-`from` the cause. A `BaseException` that is not an `Exception` (a cancellation, a keyboard
-interrupt) is not converted: everything is released and it continues as what it is. An exception
+**An exception of a provider is a `ProvisioningError`.** By the time it is raised, the release of
+everything that was acquired has been attempted; the error carries the key and the binding, is
+raised `from` the cause, and holds in `cleanup` what failed to be released. A `BaseException` that
+is not an `Exception` (a cancellation, a keyboard interrupt) is not converted: the releases are
+attempted and it continues as what it is. An exception
 of the function given to `produce_run`, `Locator.run` or a run of a subcontext is not converted
 either: that function is the application, not a provider.
 
-**`close` runs every release.** A release that fails does not stop the others; the failures are
-raised together as one `ReleaseError`, an `ExceptionGroup`, each with a note that names its key. A
-second `close` does nothing. `close()` on a locator that holds an asynchronous release raises
-before it releases anything and says to use `aclose()`.
+**`close` attempts every release.** A release that fails does not stop the others; the exceptions
+are raised together as one `ReleaseError`, an `ExceptionGroup`, each with a note that names its
+key. What escapes a release function and is no `Exception` (a `KeyboardInterrupt`, a
+cancellation) is an interruption of the program and not a failure of the release: the remaining
+releases are still attempted, and then the interruption propagates in place of a `ReleaseError`,
+with the failures of the other releases as notes. A second `close` does nothing. `close()` on a
+locator that holds an asynchronous release raises before it releases anything and says to use
+`aclose()`.
 
 **Cancellation is not shielded.** A cancellation that arrives while an asynchronous release is
-awaited is delivered to that release function; the remaining releases still run, and the
-cancellation continues afterwards. Shielding the releases would make a hanging release
+awaited is delivered to that release function. If the function lets it escape, the remaining
+releases are still attempted and the cancellation continues afterwards; a function that swallows
+it has ended it, as any coroutine can. Shielding the releases would make a hanging release
 uncancellable, and retrying a cancelled release would run it twice.
+
+**Nothing enforces the order in which a parent and its children are closed.** A locator produced
+under a parent, and a run of a subcontext, must be closed before the parent. A child can still
+read what a closed parent made, as in Gore, so closing in the wrong order hands out released
+resources (`test_a_child_still_reads_what_a_closed_parent_made`). Starting something new under a
+closed parent is refused.
 
 **A forgotten locator warns and releases nothing.** A locator that is garbage-collected with
 unreleased resources emits a `ResourceWarning`. A finalizer runs at an undefined time, on an
@@ -243,10 +260,13 @@ follow the activation, and verification covers subcontexts without special cases
 subcontext was planned at run time with an empty activation
 (`test_f3_the_bindings_inside_a_subcontext_follow_the_activation`).
 
-**Local dependencies never fall back.** A key declared as a local dependency is supplied by the
-caller of every run and is not looked for in the enclosing module, even if that module binds it.
-A local dependency that the run needs and that is not given is refused before anything runs; one
-that is declared and not needed may be left out, as upstream allows. A value is given for a
+**Local dependencies never fall back.** A key declared as a local dependency is not looked for in
+the enclosing module, even if that module binds it: without a binding in the module of the
+subcontext it is supplied by the caller of every run. A binding of the key inside that module
+takes precedence over the caller's value, like any binding of the scope. A local dependency that
+the plan of a run needs and that is not given is refused before anything runs; one that the plan
+does not need may be left out, as upstream allows, and a value given for it is not used. A value
+is given for a
 declared key with `provide(key, value)`, which returns a new subcontext; 0.1.8's `provide_value`
 keyed a value by the class of the instance and accepted anything.
 
@@ -257,7 +277,9 @@ and closes it when the run ends (`test_f5_a_run_releases_its_resources`).
 if a binding of its key is available, whatever its tags, and assisted otherwise. The decision
 belongs to planning and does not depend on the activation, so the signature of `create` is the
 same in every assembly, and the injected dependencies are in the plan
-(`test_e1a_a_factory_works_as_the_only_root`). 0.1.8 resolved them when `create` was called. What
+(`test_e1a_a_factory_works_as_the_only_root`). Where the activation contradicts every binding of an
+injected parameter, the parameter is a missing dependency, or absent if it is optional; it does
+not turn into an argument of `create`. 0.1.8 resolved them when `create` was called. What
 a factory makes belongs to its caller: the locator neither shares nor releases it.
 
 ## Roles and the command line
@@ -285,8 +307,8 @@ end in no order. A service written that way is adapted in a few lines: start a t
 function that cancels it and waits.
 
 **One event loop per launch, and roles of either colour.** A launch is a coroutine
-(`run_async`); `run` and `main` are `asyncio.run` of it. A plain `start` is called directly and an
-`async def` one is awaited, so synchronous applications pay nothing for the loop and asynchronous
+(`run_async`); `run` and `main` are `asyncio.run` of it. A `start` is called, and what it returns
+is awaited if it is awaitable, so synchronous applications pay nothing for the loop and asynchronous
 ones need no adapter. Components are produced with `produce_async` for the same reason.
 
 **Stopping is not shielded, and the event loop gets a turn at the seams.** A cancellation that
@@ -309,9 +331,10 @@ it through `overridden_by`. Version 0.1.8 had a mutable `RoleAppMain` with `add_
 
 **The launcher configures the root logger, and only for the launch.** Python's loggers are one
 tree for the process, and components get loggers named after themselves by automatic injection;
-the only place from which a launch can route all of them to its standard error at its level is the
+the place from which a launch can route all of them to its standard error at its level is the
 root. So a launch puts one handler there and restores what was there when it ends. This is the one
-global effect of a launch. Rejected: binding a `logging.Logger` as Gore binds its `*slog.Logger`,
+global effect of `run` and `run_async`; `main` also handles SIGINT and SIGTERM while it runs, and
+puts the previous handlers back. Rejected: binding a `logging.Logger` as Gore binds its `*slog.Logger`,
 which would replace the automatic loggers by one logger for everything; and leaving logging to the
 application, which makes `-ll` and `-lf` promises that the launcher cannot keep.
 
@@ -341,8 +364,8 @@ on its own and released nothing
 command-line parser are data of Gore; this repository holds unchanged copies, checks their SHA-256
 and names Gore's commit. Recording needs a JVM, scala-cli and the driver, which live in Gore.
 
-**A document is a test.** Every Python block of `README.md` and of `docs/` is executed, the
-outputs shown are compared, quoted files are compared with the files, and the number of blocks
+**A document is a test.** Every Python block of `README.md` and of `docs/` is executed, unless it
+is marked as a fragment, which is only compiled; the outputs shown are compared, quoted files are compared with the files, and the number of blocks
 that run and that do not is asserted per document, so a block cannot silently stop being run
 (`tests/docs/`). The examples of the README of 0.1.8 were executed as well; they stated their
 results in comments, which nothing compared.

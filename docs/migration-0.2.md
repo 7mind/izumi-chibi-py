@@ -59,8 +59,10 @@ injector = Injector()
 
 ## Imports and packaging
 
-Everything public is imported from `izumi.distage`. The modules `izumi.distage.model`,
-`izumi.distage.activation`, `izumi.distage.tag` and the other modules of 0.1.8 are gone.
+The names of the core are imported from `izumi.distage`, those of the role launcher from
+`izumi.distage.roles`, and those of the command line from `izumi.distage.cli`. The modules
+`izumi.distage.model`, `izumi.distage.activation`, `izumi.distage.tag` and the other modules of
+0.1.8 are gone.
 
 <!-- fragment -->
 ```python
@@ -79,7 +81,7 @@ from izumi.distage import Activation, DIKey, Injector, ModuleDef, PlannerInput, 
 | 0.1.8 | 0.2.0 |
 | --- | --- |
 | runtime dependency on beartype; `BeartypeCallHintViolation` for a wrong argument | no runtime dependency and no runtime type checks; the package ships `py.typed`, and mypy or pyright check the calls of the DSL |
-| the sdist held whatever was in the checkout | the sdist holds the sources, the tests, the documents and the examples |
+| the sdist held whatever was in the checkout | the sdist holds what `pyproject.toml` lists: the sources, the tests, the documents, the examples and the mutant runner |
 | `demo/*.py` | `examples/quickstart.py`, `examples/shop/` |
 
 ## Keys
@@ -137,7 +139,8 @@ An axis is an enumeration; its members are its choices. `AxisChoiceDef` and `Tag
 | `Tag("name")`, the declared parameter type of `tagged` | removed; `tagged` takes choices of axes |
 | `.tagged(a).tagged(b)` | the same, or `.tagged(a, b)` |
 | a tag that is no choice was dropped silently | `DefinitionError` at the call |
-| an activation with a foreign value or an unknown keyword was accepted | `ActivationError` |
+| an activation with a value that is no choice of an axis was accepted | `ActivationError`, also for two choices of one axis |
+| `Activation(Mode=choice)`; an unknown keyword was ignored | `Activation(...)` takes choices only, by position: any keyword argument is a `TypeError` of Python |
 | choices were compared by their text: `Mode.Prod` was taken for a choice of `Repo` | choices of different axes are different |
 
 <!-- fragment -->
@@ -232,6 +235,7 @@ determined.
 | an untagged binding beside a tagged one, axis not chosen | the tagged one | conflicting bindings; with the axis chosen, the tagged one or the default |
 | `{a, b}` beside `{c}`, all three chosen | more tags win | conflicting bindings |
 | the same module planned twice | could select different bindings, by the order of constructor parameters and of a set of roots | the same plan in every process |
+| a binding tagged `mode:test` is selected and depends on a key with bindings per choice of `mode`, which the activation does not choose | the tags of the selected binding acted as choices for what it reached: the `mode:test` variant of the dependency | every key is selected against the activation alone: conflicting bindings |
 | a missing dependency of a binding that no root needs | planning failed | not looked at |
 
 <!-- fragment -->
@@ -265,6 +269,13 @@ repo:prod Postgres
 repo:dummy Database
 ```
 
+The last row of the table is a hazard for modules that worked under 0.1.8. There, selecting a
+tagged binding implied its tags for everything it depended on, along the path that reached a key
+first, so an activation could leave out a choice that some selected binding "implied". Now the
+bindings of every key are judged against the activation and nothing else
+(`test_a5b_the_selection_does_not_depend_on_the_order_of_parameters`): a choice that used to be
+implied must be given in the activation, and `Injector.verify` finds the activations that need it.
+
 A test that relied on the last binding winning replaces the binding explicitly:
 
 <!-- continues -->
@@ -288,7 +299,7 @@ fake
 | --- | --- |
 | a parameter without an annotation, or with one that could not be resolved, was skipped; the constructor failed with `TypeError` at `produce` | `DefinitionError` at the definition, naming the callable and the parameter |
 | in a module with `from __future__ import annotations` every dependency was dropped | string annotations are resolved |
-| a parameter with a default was never injected by a constructor, and was injected by `Locator.run` | optional everywhere: it receives the component if a binding of its key applies, otherwise its default |
+| a parameter with a default was never injected by a constructor, and was injected by `Locator.run` | optional everywhere: it receives the component of its key if the plan has one, otherwise its default |
 | `X \| None` and `Optional[X]` gave different keys, depending on the Python version | both are an optional dependency on the key of `X` |
 | arguments were passed by position | by name, except positional-only parameters |
 | keyword-only parameters failed at `produce` | supported |
@@ -362,9 +373,9 @@ Service
 | `plan.keys()`: a set; `plan.get_execution_order()` | `plan.keys()`: a tuple in the order of execution |
 | `DependencyGraph`, `ExecutableOp`, `Provide`, `CreateSet`, `CreateFactory` | removed; a plan is a tuple of `Step` with `StepKind`, and it prints itself (`str(plan)`, `plan.to_dot()`) |
 | `CircularDependencyError`, `MissingBindingError` (in `izumi.distage.model.graph`), `ValueError` | `PlanningError`, which lists every `Issue` with its kind, key, path and bindings |
-| planning stopped at the first defect | every defect is reported |
+| planning stopped at the first defect | every defect that planning finds is reported |
 | independent components were constructed in the reverse order of definition | in the order of definition |
-| `RecursionError` for a chain of 1,500 keys | no recursion over keys |
+| `RecursionError` for a chain of 1,500 keys whose dependents are defined first, or under an activation | no recursion over keys |
 
 New: `Injector.verify(input, exclude=..., provided=..., budget=..., allow_unused=...)`, which
 decides whether every permitted activation gives a plan and returns a `Report`.
@@ -397,8 +408,8 @@ except PlanningError as error:
 missing binding / Database / Service -> Database
 ```
 
-`Roots.everything()` is still the default of `PlannerInput`, with one change of meaning: a key
-whose bindings the activation all contradicts is left out of the plan instead of failing it.
+`Roots.everything()` is still the default of `PlannerInput`. Its roots are optional: a key whose
+bindings the activation all contradicts is left out of the plan and does not fail it.
 
 ## Locators and resources
 
@@ -411,10 +422,10 @@ There is one `Locator`. `AsyncLocator`, `LocatorEmpty` and `Locator.empty()` are
 | `locator.has_key(key)`, `has_key_locally(key)` | `locator.has(key)`; `key in locator.keys()` for what this locator made |
 | `locator.is_empty()`, `get_instance_count()` | `len(locator.keys())` |
 | `locator.get(DIKey.of(logging.Logger))` made a logger named after the caller | `MissingInstanceError` unless a logger is bound; see "Loggers" |
-| a missing component: `ValueError` or `KeyError` | `MissingInstanceError`, which is a `LookupError` |
+| a missing component: `ValueError` | `MissingInstanceError`, which is a `LookupError` |
 | a locator had no `close`; `locator.run(fn)` released the resources, on every run again | the locator owns what was acquired: `close()`, `aclose()`, `with`, `async with`; `run` releases nothing |
-| a failure while producing released nothing | everything acquired is released in reverse order, then `ProvisioningError` is raised from the failure |
-| a failing release function was logged and dropped | every release runs, then one `ReleaseError` (an `ExceptionGroup`) is raised |
+| a failure while producing released nothing | what was acquired is released in reverse order, then `ProvisioningError` is raised from the failure |
+| a failing release function was logged and dropped | every release is attempted, then the failures are raised together as one `ReleaseError` (an `ExceptionGroup`) |
 | `injector.produce(plan)` on a plan with async providers gave coroutine objects as components | `DistageError` before anything runs; `produce_async` executes such a plan |
 | `await injector.produce_async(plan)` gave an `AsyncLocator` | a `Locator` |
 | `await async_locator.run(fn)` | `await locator.run_async(fn)` |
@@ -471,9 +482,10 @@ disconnect
 | 0.1.8 | 0.2.0 |
 | --- | --- |
 | `Lifecycle.fromFactory(fn)` | `Lifecycle.from_factory(fn)` |
-| `lifecycle.is_acquire_async()`, `is_release_async()` | `lifecycle.is_async`; `lifecycle.acquire.is_async` |
+| `lifecycle.is_acquire_async()` | `lifecycle.acquire.is_async`: acquiring is asynchronous |
+| `lifecycle.is_release_async()` | no query for the release alone; `lifecycle.is_async` is true when acquiring or releasing is asynchronous |
 | `Lifecycle.make(acquire, release)`, `Lifecycle.pure(value)` | as before; a `release` that cannot take the component as its one argument is a `DefinitionError` |
-| a function that returned an awaitable was awaited | a function is asynchronous when it is declared with `async def`; one that is not and returns an awaitable is an error |
+| async functions were detected and awaited by the async locator only | a function is asynchronous when it is declared with `async def`. A provider or an acquiring function that is not and returns a coroutine fails when it is called; a release function that is not and returns an awaitable fails when the resource is released |
 
 New: `Lifecycle.from_context_manager`, `Lifecycle.from_async_context_manager`,
 `Lifecycle.from_generator`.
@@ -483,7 +495,7 @@ New: `Lifecycle.from_context_manager`, `Lifecycle.from_async_context_manager`,
 | 0.1.8 | 0.2.0 |
 | --- | --- |
 | elements that two modules added to one set overwrote each other | all are members |
-| every element was also a public key `T@set-element-N` | an element is not a key |
+| every element was also a public key: the key of `T` named `set-element-N` | an element is not a key |
 | a weak reference was kept only if another set reference named the same key | kept if and only if something else in the plan needs the component |
 | an unhashable element: a bare `TypeError` | `ProvisioningError` that names the set and the element |
 | elements could not be tagged; sets could not be named | `many(T).named("n")`, `.add_value(x).tagged(choice)` |
@@ -510,7 +522,7 @@ with injector.produce(injector.plan(PlannerInput([first, second]))) as locator:
 | 0.1.8 | 0.2.0 |
 | --- | --- |
 | the dependencies of the constructor were looked up when `create` was called, and were not in the plan | they are dependencies of the factory in the plan and are injected once, when the factory is made |
-| a dependency that the locator lacked had to be passed to `create` | a parameter is assisted exactly if no binding of its key is available; that is decided when the plan is made |
+| a dependency that the locator lacked had to be passed to `create` | which parameters are assisted is decided from the declarations, whatever their tags: a parameter is assisted if no binding of its key is available at all, after the rule of automatic loggers, and a dependency added with `add_dependency` never is. A parameter whose bindings the activation all contradicts is a missing dependency (absent, if optional), not an argument of `create` |
 | a named dependency was passed as `create(**{"api-key": value})`, by the name of its `Id` | assisted parameters are passed by position, in the order of the constructor, or by parameter name: `create(api_key=value)` |
 | a wrong call failed inside the constructor | `FactoryArgumentError` that names the parameters, before the constructor runs |
 | `create` on an async constructor returned a coroutine | `DistageError`; `await factory.create_async(...)` |
@@ -587,7 +599,7 @@ request-1
 | 0.1.8 | 0.2.0 |
 | --- | --- |
 | an injected logger was named after the key of the binding: `PostgresRepository` bound as `Repository` logged as `Repository` | named after the class or function that receives it: `package.module.PostgresRepository` |
-| `locator.get(DIKey.of(logging.Logger))` returned a logger named after its first caller | `MissingInstanceError` unless the module binds a logger |
+| `locator.get(DIKey.of(logging.Logger))` returned a logger named after its first caller | `MissingInstanceError` unless the locator has a logger, because the module binds one |
 | `locator.has` and `locator.has_key` disagreed about an unbound logger | `has`, `get` and `find` agree: there is none |
 
 A logger is still injected without any binding, into constructors, functions, and the functions

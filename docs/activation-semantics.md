@@ -3,7 +3,7 @@
 This is the specification of how a plan is chosen from a module. It is implemented in the package
 `izumi.distage._solver` and nowhere else: no other code compares tags with an activation. The
 Scala implementation of distage is the authority; the section "Conformance" says how far the
-agreement has been checked, and "Differences from upstream" lists every place where this port
+agreement has been checked, and "Differences from upstream" lists the places where this port
 decides otherwise on purpose. The solver is a port of the solver of
 [Gore](https://github.com/7mind/gore), the Go port of distage, with three extensions that Gore
 does not have: optional dependencies, optional roots and weak references in sets.
@@ -246,12 +246,13 @@ that is not a failure; a conflict among its bindings is. So
 
 - under `Roots.everything()` a module that binds a key only under `repo:prod` plans under
   `repo:dummy`, without that key;
-- under `Roots.everything()` every conflict in the module is a failure, also among bindings that
-  no other binding needs;
+- under `Roots.everything()` a conflict among the bindings of any key of the module, under the
+  activation at hand, is a failure, also when no other binding needs that key;
 - a key that something requires is a `missing binding` whether or not it is also an optional root.
 
 `Injector.produce_run(input, fn)` adds the parameters of `fn` to the roots of `input`: a required
-parameter as a required root, an optional one as an optional root.
+parameter as a required root, an optional one as an optional root. An unnamed `logging.Logger` for
+whose key no binding is available (see "Unbound keys") is not added: it is the logger of `fn`.
 
 ## Unbound keys
 
@@ -271,7 +272,11 @@ either: it is an argument of `Factory.create`. "Available" means that a `make` b
 declaration or an element of the key exists in the scope or in an enclosing one, whatever its
 tags, or that the key is a local dependency or the own key of an enclosing subcontext, or that the
 surroundings provide it. It does not depend on the activation: which parameters of a factory are
-assisted is the same under every activation.
+assisted is the same under every activation. The other side of that: once a binding of the key is
+available, the parameter is a dependency under every activation, and where the activation
+contradicts every such binding it is a missing binding (or absent, if the parameter is optional),
+not a logger of the consumer and not an argument of `create`. A dependency that a functoid has
+through `add_dependency` is never assisted.
 
 ## Subcontexts
 
@@ -283,9 +288,13 @@ around it, under the same activation, as a **scope**: a second set of keys with 
 - A key of the scope without a binding there **falls back** to the same key of the enclosing scope.
   Whatever is reached that way is a dependency of the subcontext in the enclosing module: it is
   constructed once, before the subcontext, and shared by all runs.
-- Two kinds of key do not fall back. A **local dependency** is supplied by the caller of every run
-  and is never looked for outside. The **key of the subcontext itself** is available inside, so a
-  component of a run can start further runs; otherwise the subcontext would depend on itself.
+- Two kinds of key do not fall back. A **local dependency** without a binding in the module of
+  the subcontext is supplied by the caller of every run and is never looked for outside. The
+  **key of the subcontext itself** is available inside, so a component of a run can start further
+  runs; otherwise the subcontext would depend on itself.
+- A binding in the module of the subcontext comes first, also for a key that is declared as a
+  local dependency: the run then uses the binding, and a value that the caller provides for that
+  key is not used. The same holds for a provided value that the plan of the run does not reach.
 
 Scopes nest. Verification needs nothing more: a fallback is an edge like any other, so failures
 inside a subcontext, unused bindings there and cycles through it are found by the same pass. A
@@ -321,10 +330,13 @@ is a conjunction of choices; a complete activation that has all the choices of s
 not permitted. The activation of the input restricts in the same way: on each of its axes, every
 other choice is excluded.
 
-The verdict is exact. It is the verdict of planning under each permitted complete activation in
-turn, and `test_verification_agrees_with_planning_under_every_permitted_activation` compares the
-two on random problems, with cycles, exclusions, provided keys, fallbacks, optional dependencies,
-optional roots and weak references.
+A verification that runs to the end is exact about planning failures: it reports a failure if
+and only if planning under some permitted complete activation fails that way, and
+`test_verification_agrees_with_planning_under_every_permitted_activation` compares the two on
+random problems, with cycles, exclusions, provided keys, fallbacks, optional dependencies,
+optional roots and weak references. `Report.ok` is a stronger statement than "no failures": it is
+also false when a binding is unused and unused bindings are not allowed, and when the budget was
+exhausted, in which case nothing is proved.
 
 ### Method
 
@@ -438,4 +450,3 @@ The corpus is recorded in Gore's repository, with scala-cli; see
 | 7 | The choices of an axis are those that tags mention | The members of the axis class | A choice nobody mentions is still a configuration |
 | 8 | The verifier checks each axis on its own | Exact: the verdict of planning under every permitted complete activation | The first two modules of the table under "The upstream verifier" |
 | 9 | A shadowed binding is a verification failure; so is a binding on an axis that is not saturated | One notion: a binding that is never selected although it could be | Both upstream checks approximate it |
-| 10 | A weak reference is retained when its target is in the plan | The same rule, decided by the solver after the roots are resolved without weak references | 0.1.8 retained a weak reference only when another set referred to the same key |

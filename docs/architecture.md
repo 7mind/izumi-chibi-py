@@ -29,28 +29,28 @@ What holds, and where it is checked (the names are test functions under `tests/`
 | Property | Enforced by | Checked by |
 | --- | --- | --- |
 | A module describes a family of graphs and is immutable | `Module` and `Binding` are frozen dataclasses of tuples and frozensets; every composition builds a new module | `test_a_module_is_immutable`, `test_composition_follows_its_laws_and_never_changes_its_operands` |
-| A mistake in a definition is raised where it is made | every method of the DSL validates its arguments and raises `DefinitionError` with the position of the caller | `test_a_refused_call_names_the_binding_and_the_line_of_the_caller`, `test_freeze_reports_every_unfinished_definition_with_its_position` |
-| Planning and verification run no provider | they see only `Functoid.params` | `test_planning_and_verification_run_no_provider`, `test_the_planner_matches_upstream_on_every_recorded_case` (counts provider calls) |
-| One place decides which binding makes a key | nothing outside `_solver` compares tags with an activation | by construction; the corpus is replayed against the solver and through the DSL with the same result |
+| A mistake in a definition is raised where it is made | the methods of the DSL validate their arguments at the call and raise `DefinitionError` with the position of the caller | `test_a_refused_call_names_the_binding_and_the_line_of_the_caller`, `test_freeze_reports_every_unfinished_definition_with_its_position` |
+| Planning and verification run no provider | of a provider they read only `Functoid.params` | `test_planning_and_verification_run_no_provider`, `test_the_planner_matches_upstream_on_every_recorded_case` (counts provider calls) |
+| One place decides which binding makes a key | the planner and the verifier hand tags and activations to `_solver` as numbers and do not judge them | the corpus is replayed against the solver and through the DSL with the same result |
 | Only what the roots need is planned and made | the solver walks from the roots | `test_a_plan_selects_by_activation_and_prunes`, `test_b1_a_defect_of_an_unreached_binding_does_not_fail_planning` |
-| Dependencies are known before anything runs | a functoid cannot ask for a component while it runs | by construction: no provider receives a locator |
+| Dependencies are known before anything runs | the library passes a provider its declared arguments and no locator | by construction of `Functoid.call` |
 | Conditions are data | tags are members of `Axis` subclasses, not predicates | `test_tagged_accepts_only_choices_and_one_choice_per_axis` |
-| The same input gives the same plan in every process | nothing iterates over a `set` or a `frozenset` without sorting | `test_a11_the_same_input_gives_the_same_plan_in_every_process`, `test_plans_are_deterministic_and_are_values` |
-| A plan can be executed many times, each time with its own components | `execute` fills a new locator | `test_a_plan_is_executed_into_a_locator_and_every_execution_makes_its_own_components`, `test_one_plan_is_executed_and_one_locator_is_read_from_many_threads` |
+| The same input gives the same plan in processes with different hash seeds | where the planner reads a `frozenset`, it sorts first | `test_a11_the_same_input_gives_the_same_plan_in_every_process`, `test_plans_are_deterministic_and_are_values` |
+| A plan can be executed many times; each execution runs the providers again | `execute` fills a new locator | `test_a_plan_is_executed_into_a_locator_and_every_execution_makes_its_own_components`, `test_one_plan_is_executed_and_one_locator_is_read_from_many_threads` |
 | What was acquired is released, in reverse order, also after a failure | a release is recorded as soon as its provider returns | `test_a_failure_at_every_operation_releases_exactly_what_was_acquired` |
 | The synchronous and the asynchronous producer do the same | both run one coroutine, `execute` | every test of `tests/provision/` that takes the `world` fixture runs in both |
 
 ## Modules of the package
 
 ```text
-izumi.distage                     everything a user imports (__init__.py)
+izumi.distage                     the public names of the core (__init__.py)
   keys.py                         DIKey, Id, normalisation of type forms; DistageError, DefinitionError
   axis.py                         Axis, StandardAxis, Activation; ActivationError
   origin.py                       Origin: the position of a definition
   functoid.py                     Functoid, Param, Passing; reading the signatures of callables
   lifecycle.py                    Lifecycle, Acquired
   bindings.py                     Binding, BindingKind, the implementation types, Module
-  errors.py                       Issue, IssueKind and every other exception; re-exports the three above
+  errors.py                       Issue, IssueKind and the other exceptions of the core; re-exports the three above
   dsl.py                          ModuleDef and its cursors: MakeDSL, UsingDSL, SetDSL, ModifyDSL, SubcontextDSL
   roots.py planner_input.py       Roots, PlannerInput
   plan.py                         Plan, Step, StepKind, Call, Argument, Source
@@ -88,7 +88,8 @@ Imports form a directed acyclic graph: there are no imports inside functions and
 and `DefinitionError` are defined in `keys.py` and `ActivationError` in `axis.py` (keys and axes
 raise them), why `Module` lives beside `Binding` (a subcontext binding holds a module and a module
 holds bindings), and why a `Subcontext` is handed the function that executes plans instead of
-importing it. `errors.py` is the one place to import exceptions from.
+importing it. `errors.py` is the place to import the exceptions of the core from, except `VerificationError`,
+which is defined beside the report it carries.
 
 `_solver` knows nothing about Python types, callables or modules. A problem has keys and axes
 numbered from zero, bindings with a kind (define, mutate, element, weak element), tags and
@@ -159,8 +160,11 @@ coroutine. `produce_async` awaits it. `produce` runs the same coroutine to its e
 thread without an event loop (`locator.complete`): a coroutine runs like a function until it
 awaits something that is not ready, and the walk awaits only what is declared asynchronous, which
 a synchronous execution refuses before it acquires anything. Closing a locator, running a
-subcontext and what follows a failure are written once in the same way. A function is asynchronous
-when it is declared with `async def`; nothing inspects return values to decide.
+subcontext and what follows a failure are written once in the same way. In the core a function is
+asynchronous when it is declared with `async def`; a return value is inspected only to refuse a
+coroutine, or an awaitable from a release function, that a function not declared so returns. The
+role launcher differs: it awaits whatever awaitable the `start` of a role or a stop function
+returns.
 
 ## Errors
 
@@ -214,4 +218,4 @@ subcontext and a factory may be used from several threads; every run has a locat
 | The defects of 0.1.8 | a regression test per reproduced defect, named after its identifier in the review | `tests/*/test_old_defects.py` |
 | Static types | what the DSL must infer and must refuse | `tests/**/typing_cases.py` |
 | Mutants | a fixed list of single changes that the tests must notice | `tools/mutate`, `uv run python scripts.py mutants` |
-| Documents | every Python block of README.md and docs/, the examples and their outputs | `tests/docs/` |
+| Documents | the Python blocks of README.md and docs/ that are not marked as fragments, the examples and their outputs | `tests/docs/` |
