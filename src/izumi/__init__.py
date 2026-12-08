@@ -1,5 +1,5 @@
 """
-Izumi - A reproduction of some concepts from Scala's Izumi Project and distage Dependency Injection
+Izumi - a Python port of concepts from the Izumi project, the distage dependency injection library in particular.
 """
 
-__version__ = "0.1.8"
+__version__ = "0.2.0"

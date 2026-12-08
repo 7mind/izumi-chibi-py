@@ -8,26 +8,23 @@ path = "src/izumi/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/izumi"]
 
-[tool.hatch.build]
-exclude = [
-    "tests/",
-    "demo/",
-    "debug/",
-    "scripts.py",
-    "pyrightconfig.json",
-    "uv.lock",
-    ".venv/",
-    ".pytest_cache/",
-    "__pycache__/",
+# The sdist holds what is listed here and nothing else: without the list, hatchling packs every
+# file of the checkout that .gitignore does not name.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src",
+    "/tests",
+    "/docs",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
 ]
 
 [project]
 name = "chibi-izumi"
 dynamic = ["version"]
 requires-python = ">=3.12.0"
-dependencies = [
-    "beartype>=0.19.0",
-]
+dependencies = []
 authors = [
     { name="Pavel Shirshov", email="pavel@7mind.io" },
 ]
@@ -35,7 +32,11 @@ description = "Simplified implementation of Staged Dependency Injection from Sca
 readme = "README.md"
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Operating System :: OS Independent",
+    "Typing :: Typed",
 ]
 license = "MIT"
 license-files = ["LICEN[CS]E*"]
@@ -48,7 +49,6 @@ Issues = "https://github.com/7mind/izumi-chibi-py/issues"
 [dependency-groups]
 dev = [
     "build>=1.0.0",
-    "deptry>=0.23.1",
     "hatchling>=1.27.0",
     "mypy>=1.17.1",
     "pyright>=1.1.405",
@@ -56,22 +56,17 @@ dev = [
     "twine>=6.0.0",
     #
     "pytest>=8.4.1",
-    "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.2.1",
-    "pytest-mock>=3.14.1",
-    "pytest-xdist>=3.8.0",
     "phmdoctest>=1.4.0",
 ]
 
 # Development scripts
 # Run: uv run python scripts.py <command>
-# Available commands: check, test, lint, typecheck
-
-
+# Available commands: check, test, matrix, lint, typecheck
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = [
@@ -103,27 +98,14 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
-# Parallel execution settings
-# Note: Using conservative defaults. Use test_parallel.sh for different modes
 addopts = [
-    "-v",                      # Verbose output
-    "--strict-markers",        # Enforce marker registration
-    "--tb=short",             # Shorter traceback format
-    "--dist=worksteal",       # Dynamic test distribution (better than default 'load')
-    "-n", "4",                # Use 4 workers by default (good balance)
-    "--maxprocesses=8",       # Cap at 8 processes to avoid resource exhaustion
-]
-# Test markers for selective execution
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-    "gpu: marks tests that require GPU",
-    "asyncio: marks tests as async",
+    "--strict-markers",
+    "--tb=short",
+    "--import-mode=importlib",
 ]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
@@ -138,11 +120,12 @@ ignore_missing_imports = false
 exclude_gitignore = true
 strict = true
 exclude = [
-    "tests/",
-    "demo/",
     "debug/",
 ]
 
+# Tests are checked, but need not annotate every local helper.
 [[tool.mypy.overrides]]
-module = [
-]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false

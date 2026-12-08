@@ -1,9 +1,8 @@
 {
-  "include": ["src/izumi/distage/"],
+  "include": ["src/izumi/"],
 
   "exclude": [
     "tests/",
-    "demo/",
     "**/__pycache__",
     "**/.*",
     "build",
