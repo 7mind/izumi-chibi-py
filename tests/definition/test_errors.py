@@ -27,10 +27,12 @@ from izumi.distage import (
     ReleaseError,
     StandardAxis,
     SubcontextError,
+    VerificationError,
     errors,
 )
 from izumi.distage.bindings import FunctoidImpl, Implementation, ResourceImpl, ValueImpl
 from izumi.distage.keys import key_of
+from izumi.distage.verify import Failure, Report
 from tests.definition.support import untyped
 
 Repo = StandardAxis.Repo
@@ -74,6 +76,7 @@ def test_every_error_is_a_distage_error() -> None:
         LocatorClosedError,
         FactoryArgumentError,
         SubcontextError,
+        VerificationError,
     ):
         assert issubclass(error, DistageError), error
     assert issubclass(DistageError, Exception)
@@ -333,6 +336,11 @@ def test_every_error_survives_pickling_with_its_type_message_and_attributes() ->
 
     missing = roundtrip(MissingInstanceError(C))
     assert missing.key == C
+
+    failure = Failure(issues[0], Activation(Repo.Prod), Activation(Repo.Prod), 2)
+    report = Report((failure,), (), False, 3, False)
+    verification = roundtrip(VerificationError(report))
+    assert verification.report == report and str(verification) == str(report)
 
     for plain in (
         DistageError("base"),

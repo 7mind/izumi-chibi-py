@@ -2,6 +2,7 @@
 
 import enum
 import inspect
+import random
 import typing
 from dataclasses import dataclass
 from typing import Any, assert_never
@@ -113,6 +114,15 @@ class Calls:
         def provide() -> str:
             self.count += 1
             return value
+
+        return Functoid.of(provide)
+
+    def optional_provider(self, value: str) -> Functoid[str]:
+        """A functoid with the optional parameter ``extra`` that counts its calls."""
+
+        def provide(extra: str | None = None) -> str:
+            self.count += 1
+            return value if extra is None else value + extra
 
         return Functoid.of(provide)
 
@@ -254,10 +264,13 @@ class BuiltModel:
         return Activation(*(self.axes[axis][value] for axis, value in activation.items()))
 
 
-def build_model(model: Model, calls: Calls) -> BuiltModel:
+def build_model(model: Model, calls: Calls, vary: random.Random | None = None) -> BuiltModel:
     """
     Turn a conformance model into a module, with the DSL: plain bindings are constructors,
     mutators are modifications and set elements are elements. Every provider counts its calls.
+
+    With `vary`, the module gets what the models do not have: some dependencies become optional
+    parameters, and some sets get weak references to components of the model.
     """
     axes = {name: make_axis(name, choices) for name, choices in model.axes.items()}
     sets = set(model.sets)
@@ -265,30 +278,47 @@ def build_model(model: Model, calls: Calls) -> BuiltModel:
     def key_of(name: str) -> DIKey[object]:
         return key(set[str], name) if name in sets else s(name)
 
+    names = {bound.key for bound in model.binds} | set(model.roots)
+    names |= {dep for bound in model.binds for dep in bound.deps}
+    singles = sorted(names - sets)
     definitions = ModuleDef()
     for name in model.sets:
         definitions.many(str).named(name)
+    # the bindings that are not declarations of sets, in the order of their definition
+    ids: list[str] = []
     for bound in model.binds:
         tags = [axes[tag.axis][tag.value] for tag in bound.tags]
-        deps = [key_of(dep) for dep in bound.deps]
+        required = list(bound.deps)
+        optional = [dep for dep in required if dep not in sets][:1]
+        if vary is None or bound.kind is BindKind.MUTATOR or vary.random() >= 0.3:
+            optional = []
+        provider = calls.optional_provider(bound.id) if optional else calls.provider(bound.id)
+        for dep in optional:
+            required.remove(dep)
+            provider = provider.annotate_arg("extra", dep)
+        deps = [key_of(dep) for dep in required]
+        ids.append(bound.id)
         match bound.kind:
             case BindKind.PLAIN:
-                provider = calls.provider(bound.id).add_dependency(*deps)
-                definitions.make(str).named(bound.key).tagged(*tags).using().functoid(provider)
+                made = provider.add_dependency(*deps)
+                definitions.make(str).named(bound.key).tagged(*tags).using().functoid(made)
             case BindKind.MUTATOR:
                 modifier = calls.modifier().add_dependency(*deps)
                 definitions.modify(str).named(bound.key).tagged(*tags).by(modifier)
             case BindKind.SET_ELEMENT:
-                provider = calls.provider(bound.id).add_dependency(*deps)
-                definitions.many(str).named(bound.key).add_functoid(provider).tagged(*tags)
+                element = provider.add_dependency(*deps)
+                collection = definitions.many(str).named(bound.key).add_functoid(element)
+                collection.tagged(*tags)
+                if vary is not None and singles and vary.random() < 0.3:
+                    collection.weak(DIKey.of(str, vary.choice(singles)))
+                    ids.append(f"weak{len(ids)}")
+            case _:
+                assert_never(bound.kind)
     module = definitions.freeze()
-    made = [binding for binding in module.bindings if binding.kind is not BindingKind.SET]
-    assert len(made) == len(model.binds)
-    names = {bound.key for bound in model.binds} | set(model.roots)
-    names |= {dep for bound in model.binds for dep in bound.deps}
+    made_by = [binding for binding in module.bindings if binding.kind is not BindingKind.SET]
     return BuiltModel(
         module=module,
-        ids={binding: bound.id for binding, bound in zip(made, model.binds, strict=True)},
+        ids=dict(zip(made_by, ids, strict=True)),
         keys={name: key_of(name) for name in names},
         axes=axes,
     )
