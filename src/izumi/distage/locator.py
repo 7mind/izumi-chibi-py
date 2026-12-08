@@ -65,9 +65,28 @@ class Components:
 
 
 def error_text(error: BaseException) -> str:
-    """Render an error for the message of another one: its type and, if it has one, its text."""
-    text = str(error)
-    return f"{type(error).__name__}: {text}" if text else type(error).__name__
+    """
+    Render a foreign exception for the message of another one: its type and, if it has one, its
+    text. This cannot fail: an exception whose text cannot be built is rendered by its type alone,
+    so that reporting a failure never stops what releases resources.
+    """
+    name = type(error).__name__
+    try:
+        text = str(error)
+    except Exception:
+        return name
+    return f"{name}: {text}" if text else name
+
+
+def annotate(error: BaseException, note: str) -> None:
+    """
+    Attach a note to a foreign exception. This cannot fail: an exception that takes no notes
+    goes without, since the note only adds to a failure that is reported anyway.
+    """
+    try:
+        error.add_note(note)
+    except Exception:
+        return
 
 
 def complete[R](coroutine: Coroutine[object, None, R]) -> R:
@@ -92,6 +111,10 @@ async def _release(held: list[Held]) -> None:
     """
     Release everything, in the reverse order of acquisition. Every release runs, whatever the
     others do; the failures are raised together afterwards.
+
+    What a release function raises that is no `Exception` (an interrupt, a cancellation, an exit)
+    is an interruption of the program and not a failure of the release: the remaining releases
+    run, then it continues, with the failures of the others as notes.
     """
     failures: list[Exception] = []
     texts: list[str] = []
@@ -104,21 +127,21 @@ async def _release(held: list[Held]) -> None:
                 assert item.release is not None
                 item.release()
         except Exception as error:
-            error.add_note(f"raised by the release of {item.key}")
             failures.append(error)
             texts.append(f"release of {item.key}: {error_text(error)}")
+            annotate(error, f"raised by the release of {item.key}")
         except BaseException as stop:
-            # an interrupt or a cancellation: the remaining releases still run, then it continues
             if interruption is None:
                 interruption = stop
             else:
-                interruption.add_note(
-                    f"the release of {item.key} was interrupted as well: {error_text(stop)}"
+                annotate(
+                    interruption,
+                    f"the release of {item.key} was interrupted as well: {error_text(stop)}",
                 )
     cleanup = ReleaseError("; ".join(texts), failures) if failures else None
     if interruption is not None:
         if cleanup is not None:
-            interruption.add_note(f"releases failed as well: {cleanup}")
+            annotate(interruption, f"releases failed as well: {cleanup}")
         raise interruption
     if cleanup is not None:
         raise cleanup
@@ -147,7 +170,32 @@ def _raise_after(failure: BaseException | None, cleanup: ReleaseError) -> None:
     """
     if failure is None or isinstance(failure, Exception):
         raise cleanup from failure
-    failure.add_note(f"releasing what had been acquired also failed: {cleanup}")
+    annotate(failure, f"releasing what had been acquired also failed: {cleanup}")
+
+
+def call_in[R](locator: Locator, functoid: Functoid[R]) -> R:
+    """
+    Call a functoid with the components of a locator that its parameters name; for an
+    asynchronous functoid the result is an awaitable, as `Functoid.call` gives it.
+
+    A parameter whose key the locator, or a parent, has receives that component. Without one, an
+    unnamed `logging.Logger` is the logger named after the functoid, an optional parameter is
+    absent, and a required one raises `MissingInstanceError`. Raises `LocatorClosedError` for a
+    closed locator.
+    """
+    if locator.closed:
+        raise LocatorClosedError("the locator is closed")
+    arguments: dict[str, object] = {}
+    for param in functoid.params:
+        if locator.has(param.key):
+            arguments[param.name] = locator.get(param.key)
+        elif param.auto_logger:
+            arguments[param.name] = logging.getLogger(functoid.name)
+        elif not param.optional:
+            error = MissingInstanceError(param.key)
+            error.add_note(f"needed by the parameter {param.name!r} of {functoid.name}")
+            raise error
+    return functoid.call(arguments)
 
 
 class Locator:
@@ -186,7 +234,7 @@ class Locator:
         self._parent = parent
         self._components = components
         self._closed = False
-        self._closing = threading.Lock()
+        self._closing = threading.RLock()
 
     def __del__(self) -> None:
         try:
@@ -278,21 +326,6 @@ class Locator:
 
     # ---- running functions ----
 
-    def _arguments(self, functoid: Functoid[object]) -> dict[str, object]:
-        """The arguments of a function that runs against the locator, by parameter name."""
-        arguments: dict[str, object] = {}
-        for param in functoid.params:
-            value = self._find(param.key)
-            if value is not _Absent.ABSENT:
-                arguments[param.name] = value
-            elif param.auto_logger:
-                arguments[param.name] = logging.getLogger(functoid.name)
-            elif not param.optional:
-                error = MissingInstanceError(param.key)
-                error.add_note(f"needed by the parameter {param.name!r} of {functoid.name}")
-                raise error
-        return arguments
-
     def run[R](self, fn: Callable[..., R]) -> R:
         """
         Call `fn` with the components that its parameters name, as a constructor would be called
@@ -313,7 +346,7 @@ class Locator:
             raise DistageError(
                 f"{functoid.name} is declared with `async def`: run it with run_async()"
             )
-        return functoid.call(self._arguments(functoid))
+        return call_in(self, functoid)
 
     @overload
     async def run_async[R](self, fn: Callable[..., Coroutine[Any, Any, R]]) -> R: ...
@@ -322,10 +355,16 @@ class Locator:
     async def run_async[R](self, fn: Callable[..., R]) -> R: ...
 
     async def run_async(self, fn: Callable[..., object]) -> object:
-        """Call `fn` as `run` does, and await its result if it is declared with ``async def``."""
+        """
+        Call `fn` as `run` does, and await its result if it is declared with ``async def``.
+
+        An exception of `fn` propagates unchanged, with one exception that the language makes: a
+        `StopIteration` cannot leave a coroutine, so one that a function raises here arrives as a
+        `RuntimeError` raised from it (PEP 479).
+        """
         self._open()
         functoid = Functoid.of(fn)
-        result = functoid.call(self._arguments(functoid))
+        result = call_in(self, functoid)
         if functoid.is_async:
             return await typing.cast(Awaitable[object], result)
         return result
@@ -356,21 +395,36 @@ class Locator:
         """
         Release everything the locator acquired, in the reverse order of acquisition. Every
         release function is called, whatever the others do; their failures are raised together
-        afterwards as one `ReleaseError`, each with a note that names its key. An interrupt during
-        a release continues after the remaining releases ran.
+        afterwards as one `ReleaseError`, each with a note that names its key.
 
-        Closing again does nothing. A second caller does not wait for the first: the locator
-        counts as closed from the moment its closing starts.
+        What a release function raises that is no `Exception` (an interrupt, an exit) is an
+        interruption of the program, not a failure of the release: the remaining releases run,
+        then it propagates, with the exception that was in flight as its context and the failures
+        of other releases as notes.
+
+        Closing again does nothing. A `close` from another thread returns when the releases of
+        the first are done, so that a parent closed after it finds nothing of the child in use; a
+        release function may close its own locator, which returns at once.
 
         Raises `DistageError`, before anything is released, when the locator holds something that
         is released asynchronously: `aclose` releases both kinds.
         """
-        complete(_release(self._take(asynchronous=False)))
+        # held for the whole walk; re-entrant for a release function that closes its own locator
+        with self._closing:
+            complete(_release(self._take(asynchronous=False)))
 
     async def aclose(self) -> None:
         """
         Release everything as `close` does, and await what is released asynchronously. A resource
         from an async generator must be released in the event loop that acquired it.
+
+        A second `aclose` while the first is in progress returns at once and does not wait for
+        the releases, as `contextlib.AsyncExitStack` behaves.
+
+        A cancellation that arrives while a release is awaited is delivered to that release
+        function, which handles it or not; the remaining releases run, and the cancellation
+        continues afterwards. Nothing is shielded and nothing is retried: a release runs in the
+        task that closes, once.
         """
         await _release(self._take(asynchronous=True))
 

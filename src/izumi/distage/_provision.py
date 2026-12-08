@@ -20,6 +20,7 @@ returns, so that whatever fails afterwards releases it.
 
 from __future__ import annotations
 
+import asyncio
 import enum
 import logging
 import typing
@@ -28,7 +29,6 @@ from dataclasses import dataclass
 from typing import assert_never
 
 from izumi.distage.bindings import (
-    Binding,
     FactoryImpl,
     FunctoidImpl,
     RefImpl,
@@ -45,7 +45,7 @@ from izumi.distage.errors import (
 from izumi.distage.factory import Factory
 from izumi.distage.functoid import Functoid
 from izumi.distage.keys import DIKey
-from izumi.distage.locator import Components, Held, Locator, error_text
+from izumi.distage.locator import Components, Held, Locator, annotate, error_text
 from izumi.distage.plan import Call, Plan, Source, Step, StepKind
 from izumi.distage.subcontext import Subcontext
 
@@ -54,17 +54,6 @@ class _NotModified(enum.Enum):
     """What a call receives in place of the component so far when it is not a modification."""
 
     NOT_MODIFIED = enum.auto()
-
-
-class _Failed(Exception):
-    """Carries the failure of a provider from the call to where everything acquired is released."""
-
-    def __init__(self, key: DIKey[object], binding: Binding, reason: str, error: Exception) -> None:
-        super().__init__(reason)
-        self.key = key
-        self.binding = binding
-        self.reason = reason
-        self.error = error
 
 
 def _refuse(
@@ -123,28 +112,32 @@ async def execute(
     it; `cleanup` of that error holds the failures of releasing, if any. Any other exception, an
     interrupt or a cancellation, continues unchanged after everything was released, with a note if
     releasing failed.
+
+    With `may_await` the event loop gets one turn after the last step, so that a cancellation
+    which is pending then is delivered while the locator can still be closed.
     """
     _refuse(plan, parent, local, may_await)
     components = Components(dict(local), [], [])
     locator = Locator(plan, parent, components)
     execution = _Execution(locator, parent, components)
-    failure: _Failed
     try:
         for step in plan.steps:
             await execution.run(step)
+        if may_await:
+            # A cancellation that was requested while the last step ran is still pending if
+            # nothing has suspended since. A task that returns in that state is cancelled by
+            # asyncio and its result is discarded: the locator would be lost with everything it
+            # holds. One turn of the event loop delivers the cancellation here, where it is
+            # cleaned up after.
+            await asyncio.sleep(0)
         return locator
-    except _Failed as failed:
-        # reported below, outside the handler: the carrier is not part of the error's history
-        failure = failed
     except BaseException as stop:
+        # Whatever ends the walk: nothing acquired may stay. After the failure of a provider
+        # this finds everything released already.
         cleanup = await _abandon(locator)
         if cleanup is not None:
-            stop.add_note(f"releasing what had been acquired also failed: {cleanup}")
+            annotate(stop, f"releasing what had been acquired also failed: {cleanup}")
         raise
-    cleanup = await _abandon(locator)
-    raise ProvisioningError(
-        failure.key, failure.binding, failure.reason, cleanup
-    ) from failure.error
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +163,7 @@ class _Execution:
                         members.add(member)
                     except Exception as error:
                         reason = f"its result cannot be a member of a set: {error_text(error)}"
-                        raise _Failed(step.key, element.binding, reason, error) from None
+                        raise await self._failed(step, element, reason) from error
                 value = members
             case StepKind.MAKE:
                 assert step.definition is not None
@@ -230,7 +223,16 @@ class _Execution:
                 return await typing.cast(Awaitable[R], result)
             return result
         except Exception as error:
-            raise _Failed(step.key, call.binding, error_text(error), error) from None
+            raise await self._failed(step, call, error_text(error)) from error
+
+    async def _failed(self, step: Step, call: Call, reason: str) -> ProvisioningError:
+        """
+        Release everything acquired so far and return the error that reports the failure of a
+        call. It runs while the error of the provider is handled, so that an interruption of the
+        cleanup has that error as its context.
+        """
+        cleanup = await _abandon(self.locator)
+        return ProvisioningError(step.key, call.binding, reason, cleanup)
 
     def _arguments(
         self, call: Call, functoid: Functoid[object], so_far: object

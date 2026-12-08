@@ -234,3 +234,28 @@ def test_the_synchronous_run_refuses_a_plan_that_needs_an_event_loop() -> None:
     module.make(float).using().func(later)
     with pytest.raises(DistageError, match="the plan needs an event loop: making float"):
         Injector().produce_run(PlannerInput([module], Roots.empty()), use)
+
+
+# What the annotation of `use_current` names. A provider rebinds it while the plan is executed.
+Current = int
+
+
+def use_current(value: "Current") -> object:
+    return value
+
+
+def test_the_function_is_called_through_the_functoid_that_was_planned(world: World) -> None:
+    def text() -> str:
+        # from now on the annotation of the function resolves to another key
+        globals()["Current"] = str
+        return "text"
+
+    module = ModuleDef()
+    module.make(int).using().value(7)
+    module.make(str).using().functoid(world.provider(text))
+    target = PlannerInput([module], Roots.target(str))
+    try:
+        # introspected once, before planning: the call receives the planned component
+        assert world.produce_run(Injector(), target, use_current) == 7
+    finally:
+        globals()["Current"] = int

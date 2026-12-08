@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine, Sequence
+import typing
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from typing import Any, overload
 
 from izumi.distage import _planner
@@ -12,7 +13,7 @@ from izumi.distage.axis import Axis
 from izumi.distage.errors import DistageError
 from izumi.distage.functoid import Functoid
 from izumi.distage.keys import DIKey, key_of
-from izumi.distage.locator import Locator, complete
+from izumi.distage.locator import Locator, call_in, complete
 from izumi.distage.plan import Plan
 from izumi.distage.planner_input import PlannerInput
 from izumi.distage.verify import Report, verify
@@ -130,8 +131,9 @@ class Injector:
         """
         Execute a plan as `produce` does, awaiting the providers and resources that are
         asynchronous. Steps run one after another. A cancellation of the task that awaits this
-        releases what was acquired and continues. Close the locator with `aclose` in the same
-        event loop.
+        releases what was acquired and continues; one that is still pending after the last step
+        is delivered before the locator is returned, for which the event loop gets one turn.
+        Close the locator with `aclose` in the same event loop.
         """
         return await execute(plan, self._parent, {}, True)
 
@@ -157,7 +159,8 @@ class Injector:
             )
         plan = _planner.plan_for(input, consumer, self._outside())
         with self.produce(plan) as locator:
-            return locator.run(fn)
+            # through the functoid that was planned: the function is read once
+            return call_in(locator, consumer)
 
     @overload
     async def produce_run_async[R](
@@ -171,7 +174,15 @@ class Injector:
         """
         Plan, produce, run and close as `produce_run` does, awaiting what is asynchronous: the
         providers, the releases, and `fn` if it is declared with ``async def``.
+
+        A `StopIteration` that `fn` raises arrives as a `RuntimeError` raised from it, because it
+        cannot leave a coroutine (PEP 479); every other exception of `fn` propagates as it does
+        from `produce_run`.
         """
-        plan = _planner.plan_for(input, Functoid.of(fn), self._outside())
+        consumer = Functoid.of(fn)
+        plan = _planner.plan_for(input, consumer, self._outside())
         async with await self.produce_async(plan) as locator:
-            return await locator.run_async(fn)
+            result = call_in(locator, consumer)
+            if consumer.is_async:
+                return await typing.cast(Awaitable[object], result)
+            return result
