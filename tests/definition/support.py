@@ -1,5 +1,6 @@
 """Helpers of the tests of the definition layer."""
 
+import asyncio
 import inspect
 import typing
 from typing import Any
@@ -39,3 +40,12 @@ def here(offset: int) -> int:
 def this_file(module_file: str) -> str:
     """The last two elements of a path, as `Origin.__str__` renders them."""
     return "/".join(module_file.replace("\\", "/").split("/")[-2:])
+
+
+def run(awaitable: Any) -> Any:
+    """Await what a call of an asynchronous functoid returned, in an event loop of its own."""
+
+    async def wait() -> Any:
+        return await awaitable
+
+    return asyncio.run(wait())

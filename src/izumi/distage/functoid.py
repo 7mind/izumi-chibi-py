@@ -125,17 +125,21 @@ def _without_receiver(parameters: list[inspect.Parameter]) -> list[inspect.Param
 
 
 def _shape_of_class(cls: type) -> _Shape:
-    """A class is called through `__init__`, or through `__new__` when it has no `__init__` of its own."""
-    init: Callable[..., object] = getattr(cls, _INIT)
-    new: Callable[..., object] = getattr(cls, _NEW)
-    if init is not getattr(object, _INIT):
-        constructor = init
-    elif new is not getattr(object, _NEW):
-        constructor = new
-    else:
+    """
+    A class is called through `__init__`, or through `__new__` when it has no `__init__` of its
+    own. `inspect.signature` of the class is not asked: it prefers `__new__`, and a `__new__` that
+    passes everything on would hide the parameters of `__init__`.
+    """
+    init: object = getattr(cls, _INIT)
+    new: object = getattr(cls, _NEW)
+    for constructor in (init, new):
+        if inspect.isfunction(constructor):
+            parameters = _without_receiver(_read_parameters(constructor, cls))
+            return _Shape(tuple(parameters), constructor, cls)
+    if init is getattr(object, _INIT) and new is getattr(object, _NEW):
         return _Shape((), None, cls)
-    parameters = _without_receiver(_read_parameters(constructor, cls))
-    return _Shape(tuple(parameters), constructor, cls)
+    # The constructor is not written in Python: only the interpreter knows how the class is called.
+    return _Shape(tuple(_read_parameters(cls, cls)), None, cls)
 
 
 def _shape_of_partial(partial: functools.partial[object]) -> _Shape:
@@ -341,8 +345,10 @@ def _params(shape: _Shape, name: str, component: DIKey[object] | None) -> tuple[
         parameters = parameters[1:]
     if not parameters:
         return tuple(params)
-    assert shape.owner is not None, f"{name} has parameters that nothing declares"
-    hints, unresolved = _hints(shape.owner, [parameter.name for parameter in parameters])
+    hints: dict[str, object] = {}
+    unresolved: dict[str, str] = {}
+    if shape.owner is not None:
+        hints, unresolved = _hints(shape.owner, [parameter.name for parameter in parameters])
     problems: list[str] = []
     for parameter in parameters:
         where = f"{name}: the parameter {parameter.name!r}"
