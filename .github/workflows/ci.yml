@@ -147,7 +147,8 @@ jobs:
         # The message of an annotated tag is the text of the release; a lightweight tag gives
         # the message of its commit. actions/checkout can leave a lightweight tag in place of an
         # annotated one, so the tag itself is fetched first.
-        git fetch --force origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME"
+        git fetch --force origin "refs/tags/$TAG_NAME:refs/tags/$TAG_NAME" \
+          || echo "::warning::the tag $TAG_NAME could not be fetched; the release may get the message of its commit as its text"
         RELEASE_NOTES=$(git tag -l --format='%(contents)' "$TAG_NAME" | head -20)
         if [ -z "$RELEASE_NOTES" ]; then
           RELEASE_NOTES="Release $TAG_NAME"
