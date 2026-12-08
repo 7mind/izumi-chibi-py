@@ -45,10 +45,26 @@ LIFECYCLE: Final = "src/izumi/distage/lifecycle.py"
 BINDINGS: Final = "src/izumi/distage/bindings.py"
 DSL: Final = "src/izumi/distage/dsl.py"
 
+PLANNER: Final = "src/izumi/distage/_planner.py"
+PLAN: Final = "src/izumi/distage/plan.py"
+ERRORS: Final = "src/izumi/distage/errors.py"
+VERIFY_API: Final = "src/izumi/distage/verify.py"
+INJECTOR: Final = "src/izumi/distage/injector.py"
+PROVISION: Final = "src/izumi/distage/_provision.py"
+LOCATOR: Final = "src/izumi/distage/locator.py"
+FACTORY: Final = "src/izumi/distage/factory.py"
+SUBCONTEXT: Final = "src/izumi/distage/subcontext.py"
+
 # the tests of the solver, with the replay of the answers of upstream
-SOLVER_TESTS: Final = ("tests/solver", "tests/conformance/test_replay.py")
+SOLVER_TESTS: Final = (
+    "tests/mutants_found/test_solver.py",
+    "tests/solver",
+    "tests/conformance/test_replay.py",
+)
 # the tests of the definition layer
 DEFINITION_TESTS: Final = ("tests/definition", "tests/mutants_found/test_definition.py")
+# the tests of planning, verification and provisioning through the public API
+HIGH_TESTS: Final = ("tests/mutants_found/test_planning.py", "tests/provision", "tests/planner")
 # the tests of the command line, with the replay of the answers of the upstream parser
 CLI_TESTS: Final = ("tests/cli", "tests/conformance/clicorpus", "tests/mutants_found/test_cli.py")
 
@@ -219,6 +235,23 @@ SOLVER_MUTANTS: Final = (
             "        return _settled(Outcome.IMPORTED, NONE, (), False)\n"
         ),
         new="",
+        tests=SOLVER_TESTS,
+    ),
+    Mutant(
+        name="reach: a provided key is imported although it has a fallback",
+        file=SOLVE,
+        old=(
+            "    if problem.fallback[key] != NONE:\n"
+            "        return _settled(Outcome.DELEGATED, NONE, (), False)\n"
+            "    if problem.provided[key]:\n"
+            "        return _settled(Outcome.IMPORTED, NONE, (), False)\n"
+        ),
+        new=(
+            "    if problem.provided[key]:\n"
+            "        return _settled(Outcome.IMPORTED, NONE, (), False)\n"
+            "    if problem.fallback[key] != NONE:\n"
+            "        return _settled(Outcome.DELEGATED, NONE, (), False)\n"
+        ),
         tests=SOLVER_TESTS,
     ),
     Mutant(
@@ -2324,4 +2357,1549 @@ DEFINITION_MUTANTS: Final = (
     ),
 )
 
-MUTANTS: Final[tuple[Mutant, ...]] = (*SOLVER_MUTANTS, *CLI_MUTANTS, *DEFINITION_MUTANTS)
+
+PLANNING_MUTANTS: Final = (
+    # ---- the translation of a module to a problem (spec-api §9.1) ----
+    Mutant(
+        name="translation: with Roots.everything() every key of the module is a required root",
+        file=PLANNER,
+        old="            optional.update((key, True) for key in bound if key not in optional)\n",
+        new="            optional.update((key, False) for key in bound if key not in optional)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the keys of Roots.target are optional roots",
+        file=PLANNER,
+        old="        optional: dict[DIKey[object], bool] = dict.fromkeys(roots.keys, False)\n",
+        new="        optional: dict[DIKey[object], bool] = dict.fromkeys(roots.keys, True)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: Roots.everything() names no root",
+        file=PLANNER,
+        old=("        if roots.is_everything:\n            bound = module.keys()\n"),
+        new=("        if False:\n            bound = module.keys()\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: an optional parameter is a required dependency",
+        file=PLANNER,
+        old="            solver.Dep(wire.key, wire.param.optional) for wire in wires if isinstance(wire, _Needed)\n",
+        new="            solver.Dep(wire.key, False) for wire in wires if isinstance(wire, _Needed)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a key is available only where its own scope binds it",
+        file=PLANNER,
+        old="            at = here.parent\n",
+        new="            at = NONE\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a local dependency is not available",
+        file=PLANNER,
+        old="            if key in here.bound or key in here.local or key == here.own:\n",
+        new="            if key in here.bound or key == here.own:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: what the surroundings provide is not available",
+        file=PLANNER,
+        old="        return self._outside(key)\n",
+        new="        return False\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a modification makes its key available",
+        file=PLANNER,
+        old="        binding.key for binding in module.bindings if binding.kind is not BindingKind.MODIFY\n",
+        new="        binding.key for binding in module.bindings\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: an automatic logger is a dependency although nothing can provide it",
+        file=PLANNER,
+        old=(
+            "        if param.auto_logger and not self._available(scope, param.key):\n"
+            "            return _Fixed(param, Source.LOGGER)\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the automatic logger replaces a logger that is available",
+        file=PLANNER,
+        old=(
+            "        if param.auto_logger and not self._available(scope, param.key):\n"
+            "            return _Fixed(param, Source.LOGGER)\n"
+        ),
+        new=("        if param.auto_logger:\n            return _Fixed(param, Source.LOGGER)\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a parameter of a factory whose key is not available is a dependency",
+        file=PLANNER,
+        old="            return _Fixed(param, Source.ASSISTED)\n",
+        new="            return wire\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a parameter of a factory whose key is available is assisted",
+        file=PLANNER,
+        old=(
+            "            and param.passing is not Passing.NOT_PASSED\n"
+            "            and not self._available(scope, param.key)\n"
+        ),
+        new="            and param.passing is not Passing.NOT_PASSED\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: an added dependency of a factory is assisted",
+        file=PLANNER,
+        old=(
+            "            isinstance(wire, _Needed)\n"
+            "            and param.passing is not Passing.NOT_PASSED\n"
+        ),
+        new="            isinstance(wire, _Needed)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the first parameter of a modification is a dependency",
+        file=PLANNER,
+        old="        return (_Fixed(params[0], Source.SELF), *others)\n",
+        new="        return (self._wire(scope, params[0]), *others)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a further parameter of the modified key is a dependency",
+        file=PLANNER,
+        old="            _Fixed(param, Source.SELF) if param.key == modified else self._wire(scope, param)\n",
+        new="            self._wire(scope, param)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a reference does not depend on its target",
+        file=PLANNER,
+        old="                    references = (solver.Dep(self._key(scope, referred), optional=False),)\n",
+        new="                    references = ()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a reference is an optional dependency on its target",
+        file=PLANNER,
+        old="                    references = (solver.Dep(self._key(scope, referred), optional=False),)\n",
+        new="                    references = (solver.Dep(self._key(scope, referred), optional=True),)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a weak reference is a required dependency",
+        file=PLANNER,
+        old="                if weak:\n",
+        new="                if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a subcontext does not depend on what its runs produce",
+        file=PLANNER,
+        old="                references = (solver.Dep(self._key(opens, result), optional=False),)\n",
+        new="                references = ()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a key that a subcontext does not bind is not taken from around it",
+        file=PLANNER,
+        old=(
+            "                provided.append(False)\n"
+            "                fallback.append(self._key(inside.parent, scoped.key))\n"
+        ),
+        new=("                provided.append(False)\n                fallback.append(NONE)\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a local dependency is taken from around the subcontext",
+        file=PLANNER,
+        old="            elif scoped.key in inside.local or scoped.key == inside.own:\n",
+        new="            elif scoped.key == inside.own:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the subcontext is not provided inside itself",
+        file=PLANNER,
+        old="            elif scoped.key in inside.local or scoped.key == inside.own:\n",
+        new="            elif scoped.key in inside.local:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: what the surroundings provide is missing",
+        file=PLANNER,
+        old="                provided.append(self._outside(scoped.key))\n",
+        new="                provided.append(False)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the conditions of the bindings are dropped",
+        file=PLANNER,
+        old="                key, kind, self._space.points(binding.tags), (*references, *needed), target\n",
+        new="                key, kind, (), (*references, *needed), target\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: a declared set without elements is not a set",
+        file=PLANNER,
+        old=(
+            "            case BindingKind.SET:\n"
+            "                self._sets.add(key)\n"
+            "                return\n"
+        ),
+        new=("            case BindingKind.SET:\n                return\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the parameters of a resource are not dependencies",
+        file=PLANNER,
+        old="                wires = tuple(self._wire(scope, param) for param in lifecycle.acquire.params)\n",
+        new="                wires = ()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the parameters of a consumer are not roots",
+        file=PLANNER,
+        old="        if consumer is not None:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: an optional parameter of a consumer is a required root",
+        file=PLANNER,
+        old="                optional[param.key] = optional.get(param.key, True) and param.optional\n",
+        new="                optional[param.key] = False\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: an optional parameter of a consumer makes a required root optional",
+        file=PLANNER,
+        old="                optional[param.key] = optional.get(param.key, True) and param.optional\n",
+        new="                optional[param.key] = param.optional\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="translation: the logger of a consumer is a root although nothing can provide it",
+        file=PLANNER,
+        old=(
+            "                if param.auto_logger and not self._available(_TOP, param.key):\n"
+            "                    continue\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="planner: two axes with one name are accepted",
+        file=PLANNER,
+        old=(
+            "            first = by_name.setdefault(axis.axis_name(), axis)\n"
+            "            if first is not axis:\n"
+        ),
+        new=(
+            "            first = by_name.setdefault(axis.axis_name(), axis)\n"
+            "            if False:\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="planner: the activation is ignored",
+        file=PLANNER,
+        old="    solution = translation.compiled.solve(space.activation(input.activation))\n",
+        new="    solution = translation.compiled.solve(space.activation(Activation.empty()))\n",
+        tests=HIGH_TESTS,
+    ),
+    # ---- the order of the steps and what a step holds (spec-api §9.2) ----
+    Mutant(
+        name="order: among the steps that could come next the one defined last comes first",
+        file=PLANNER,
+        old="            return self.first[key] if definition == NONE else self.slots[definition].position\n",
+        new="            return -(self.first[key] if definition == NONE else self.slots[definition].position)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="order: what comes from outside is ordered after the bindings",
+        file=PLANNER,
+        old=(
+            "            if solution.status[key] is not Status.BOUND:\n"
+            "                return NONE\n"
+        ),
+        new=(
+            "            if solution.status[key] is not Status.BOUND:\n"
+            "                return len(self.slots)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="order: a step is ready as soon as one of its dependencies is done",
+        file=PLANNER,
+        old="                if waiting[dependent] == 0:\n",
+        new="                if waiting[dependent] >= 0:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: a retained weak reference is no dependency of its step",
+        file=PLANNER,
+        old=("            if bound.target != NONE:\n                add(bound.target)\n"),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: a subcontext does not depend on what its runs take from the plan",
+        file=PLANNER,
+        old=(
+            "                for inner in self.scope_keys[opened]:\n"
+            "                    if status[inner] is Status.DELEGATED:\n"
+            "                        add(problem.fallback[inner])\n"
+            "                continue\n"
+        ),
+        new="                continue\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: a local dependency is an import",
+        file=PLANNER,
+        old=(
+            "            if status[key] is Status.IMPORTED and named in self.scopes[scope].local:\n"
+            "                kind = StepKind.LOCAL\n"
+            "            elif status[key] is not Status.BOUND:\n"
+        ),
+        new="            if status[key] is not Status.BOUND:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: the modifications are not in the step",
+        file=PLANNER,
+        old="                modifications = tuple(self._call(by, solution) for by in solution.mutators[key])\n",
+        new="                modifications = ()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: the modifications are listed last first",
+        file=PLANNER,
+        old="                modifications = tuple(self._call(by, solution) for by in solution.mutators[key])\n",
+        new=(
+            "                modifications = tuple(\n"
+            "                    self._call(by, solution) for by in reversed(solution.mutators[key])\n"
+            "                )\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: the elements of a set are listed last first",
+        file=PLANNER,
+        old="                elements = tuple(self._call(member, solution) for member in solution.members[key])\n",
+        new=(
+            "                elements = tuple(\n"
+            "                    self._call(member, solution) for member in reversed(solution.members[key])\n"
+            "                )\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: the step of a subcontext has no plan of a run",
+        file=PLANNER,
+        old=("                if opened != NONE:\n                    subplan = runs[opened]\n"),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: an optional root without a component is listed as a root",
+        file=PLANNER,
+        old="                self.keys[root.key].key for root in problem.roots if status[root.key] in _PRESENT\n",
+        new="                self.keys[root.key].key for root in problem.roots\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: an absent optional parameter has the source of a component",
+        file=PLANNER,
+        old="                    if solution.status[key] in _PRESENT:\n",
+        new="                    if True:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: a plan does not carry the activation it was made under",
+        file=PLANNER,
+        old="    return translation.plan(input.activation, solution)\n",
+        new="    return translation.plan(Activation.empty(), solution)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: imports lists the local dependencies too",
+        file=PLAN,
+        old="        return tuple(step.key for step in self.steps if step.kind is StepKind.IMPORT)\n",
+        new=(
+            "        return tuple(\n"
+            "            step.key for step in self.steps if step.kind in (StepKind.IMPORT, StepKind.LOCAL)\n"
+            "        )\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: an asynchronous modification or element does not make the plan asynchronous",
+        file=PLAN,
+        old="        return (*made, *self.modifications, *self.elements)\n",
+        new="        return made\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: the calls of a step leave out its modifications",
+        file=PLAN,
+        old="        return (*made, *self.modifications, *self.elements)\n",
+        new="        return (*made, *self.elements)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: a resource whose release alone is asynchronous needs no event loop",
+        file=PLAN,
+        old="                return lifecycle.is_async\n",
+        new="                return lifecycle.acquire.is_async\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="plan: step() finds no step",
+        file=PLAN,
+        old="        return None if at is None else self.steps[at]\n",
+        new="        return None\n",
+        tests=HIGH_TESTS,
+    ),
+    # ---- the text of a plan and its graph ----
+    Mutant(
+        name="text: the elements of a set are not rendered",
+        file=PLAN,
+        old='                    lines.extend(f"{inner}+ {_body(element)}" for element in step.elements)\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the modifications are not rendered",
+        file=PLAN,
+        old='                    lines.extend(f"{inner}modify by {_body(by)}" for by in step.modifications)\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the plan of a subcontext is not rendered",
+        file=PLAN,
+        old="                    if step.subplan is not None:\n",
+        new="                    if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the plan of a subcontext is not indented further",
+        file=PLAN,
+        old="                        lines.extend(step.subplan._lines(inner + _INDENT))\n",
+        new="                        lines.extend(step.subplan._lines(inner))\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the condition of a binding is left out of a step",
+        file=PLAN,
+        old=(
+            '    if binding.tags:\n        parts.append("{" + choices_string(binding.tags) + "}")\n'
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the position of a binding is left out of a step",
+        file=PLAN,
+        old='    parts.append(f"({binding.origin})")\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: a plan without roots is rendered without saying so",
+        file=PLAN,
+        old='    return ", ".join(str(key) for key in keys) or "(nothing)"\n',
+        new='    return ", ".join(str(key) for key in keys)\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the head of a plan leaves out the activation",
+        file=PLAN,
+        old='        head = f"plan for {_keys_string(self.roots)} under the activation {self.activation}"\n',
+        new='        head = f"plan for {_keys_string(self.roots)}"\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="dot: roots are not bold",
+        file=PLAN,
+        old=(
+            "            if step.key in roots:\n"
+            '                attributes = ", style=bold"\n'
+            "            elif step.kind is StepKind.IMPORT:\n"
+        ),
+        new="            if step.kind is StepKind.IMPORT:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="dot: imports are not dashed",
+        file=PLAN,
+        old='                attributes = ", style=dashed"\n',
+        new='                attributes = ""\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="dot: an edge goes from a dependency to the step that needs it",
+        file=PLAN,
+        old='            lines.extend(f"  n{at} -> n{self._index[needed]};" for needed in step.dependencies)\n',
+        new='            lines.extend(f"  n{self._index[needed]} -> n{at};" for needed in step.dependencies)\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="dot: the condition of a binding is left out of its node",
+        file=PLAN,
+        old=(
+            "                    if binding.tags:\n"
+            '                        label.append("{" + choices_string(binding.tags) + "}")\n'
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    # ---- the issues of planning (spec-api §9.3) ----
+    Mutant(
+        name="issue: the path to the key at fault is dropped",
+        file=PLANNER,
+        old="            path=self._path(solution.path(found.key)),\n",
+        new="            path=(),\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: the bindings that need a missing key are not listed",
+        file=PLANNER,
+        old=(
+            "                if parent != NONE:\n"
+            "                    bindings.extend(self._asking(solution, parent, child, required=True))\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: who needs a missing key is not looked for past a subcontext",
+        file=PLANNER,
+        old=(
+            "                while parent != NONE and solution.status[parent] is Status.DELEGATED:\n"
+            "                    child, parent = parent, solution.parent[parent]\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: the bindings of a cycle are not listed",
+        file=PLANNER,
+        old="                    bindings.extend(self._asking(solution, key, following, required=False))\n",
+        new="                    del following\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: a binding that takes a missing key optionally is listed as needing it",
+        file=PLANNER,
+        old="                dep.key == needed and not (required and dep.optional)\n",
+        new="                dep.key == needed\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: a weak reference on a cycle is not listed",
+        file=PLANNER,
+        old=(
+            "            if (not required and bindings[binding].target == needed)\n"
+            "            or any(\n"
+        ),
+        new="            if any(\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: a path names a key twice where it falls back",
+        file=PLANNER,
+        old=("            if not path or path[-1] != named:\n                path.append(named)\n"),
+        new="            path.append(named)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: a cycle that a fallback closes names its first key twice",
+        file=PLANNER,
+        old="        if len(circle) > 1 and circle[-1] == circle[0]:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: the candidates of a conflict are not listed",
+        file=PLANNER,
+        old="        bindings = [self.slots[binding].binding for binding in found.bindings]\n",
+        new="        bindings: list[Binding] = []\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="issue: a conflict is reported as a missing binding",
+        file=PLANNER,
+        old="                kind = IssueKind.CONFLICTING_BINDINGS\n",
+        new="                kind = IssueKind.MISSING_BINDING\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: an issue is rendered without its path",
+        file=ERRORS,
+        old=(
+            "        if len(self.path) > 1:\n"
+            '            lines.append(f"    path: {_keys_string(self.path)}")\n'
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the path of a root is rendered",
+        file=ERRORS,
+        old="        if len(self.path) > 1:\n",
+        new="        if len(self.path) > 0:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: a cycle is rendered without the return to its first key",
+        file=ERRORS,
+        old='                lines.append(f"    cycle: {_keys_string((*self.cycle, self.cycle[0]))}")\n',
+        new='                lines.append(f"    cycle: {_keys_string(self.cycle)}")\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the bindings of an issue are not rendered",
+        file=ERRORS,
+        old="        if self.bindings:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="text: the axis without a choice is not named",
+        file=ERRORS,
+        old='                lines.append(f"    axis without a choice: {self.axis.axis_name()}")\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="error: a planning error keeps its first issue only",
+        file=ERRORS,
+        old="        self.issues = tuple(issues)\n",
+        new="        self.issues = tuple(issues[:1])\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="error: a planning error does not name its activation",
+        file=ERRORS,
+        old='        head = f"planning failed under the activation {activation}: {len(self.issues)} {noun}"\n',
+        new='        head = f"planning failed: {len(self.issues)} {noun}"\n',
+        tests=HIGH_TESTS,
+    ),
+)
+
+REPORT_MUTANTS: Final = (
+    # ---- verification through the public API (spec-api §9.4) ----
+    Mutant(
+        name="report: the activation of the input does not restrict the activations",
+        file=VERIFY_API,
+        old="        if other is not chosen\n",
+        new="        if False\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the exclusions are not passed on",
+        file=VERIFY_API,
+        old="        excluded=(*restricted, *(space.points(conjunction) for conjunction in excluded)),\n",
+        new="        excluded=tuple(restricted),\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the provided keys are ignored",
+        file=VERIFY_API,
+        old="        return key in provided or outside(key)\n",
+        new="        return outside(key)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the parent locator is ignored",
+        file=VERIFY_API,
+        old="        return key in provided or outside(key)\n",
+        new="        return key in provided\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: an unused binding does not fail the report",
+        file=VERIFY_API,
+        old="            not self.incomplete and not self.failures and (self.unused_allowed or not self.unused)\n",
+        new="            not self.incomplete and not self.failures\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: allow_unused has no effect",
+        file=VERIFY_API,
+        old="            not self.incomplete and not self.failures and (self.unused_allowed or not self.unused)\n",
+        new="            not self.incomplete and not self.failures and not self.unused\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: an incomplete report is ok",
+        file=VERIFY_API,
+        old="            not self.incomplete and not self.failures and (self.unused_allowed or not self.unused)\n",
+        new="            not self.failures and (self.unused_allowed or not self.unused)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a binding that a failure names is listed as unused too",
+        file=VERIFY_API,
+        old="        if binding not in named and binding not in used\n",
+        new="        if binding not in used\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a binding that another subcontext selects is listed as unused",
+        file=VERIFY_API,
+        old="        if binding not in named and binding not in used\n",
+        new="        if binding not in named\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a binding that two subcontexts leave unused is listed twice",
+        file=VERIFY_API,
+        old="    unused = dict.fromkeys(\n",
+        new="    unused = list(\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the issue of a failure is planned under the partial activation",
+        file=VERIFY_API,
+        old="    solution = translation.compiled.solve(finding.example)\n",
+        new="    solution = translation.compiled.solve(finding.cube)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: under is the counterexample",
+        file=VERIFY_API,
+        old="            under=space.activation_of(finding.cube),\n",
+        new="            under=space.activation_of(finding.example),\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the counterexample is the partial activation",
+        file=VERIFY_API,
+        old="            counterexample=space.activation_of(finding.example),\n",
+        new="            counterexample=space.activation_of(finding.cube),\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the regions of a failure are not counted",
+        file=VERIFY_API,
+        old="            regions=finding.regions,\n",
+        new="            regions=1,\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: verification without roots passes",
+        file=VERIFY_API,
+        old="    if not input.roots.is_everything and not input.roots.keys:\n",
+        new="    if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: an exclusion without choices is accepted",
+        file=VERIFY_API,
+        old="        if len(conjunction) == 0:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a faulty exclusion is accepted",
+        file=VERIFY_API,
+        old='        problems.extend(f"exclusion {at}: {problem}" for problem in choices_problems(conjunction))\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a choice given twice in an exclusion is two points",
+        file=VERIFY_API,
+        old="    excluded = [tuple(dict.fromkeys(conjunction)) for conjunction in exclude]\n",
+        new="    excluded = [tuple(conjunction) for conjunction in exclude]\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a cycle that planning closes at another key is not the cycle of the finding",
+        file=VERIFY_API,
+        old=("    at = circle.index(other[0])\n    return circle[at:] + circle[:at] == other\n"),
+        new="    return circle == other\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a cycle is described as verification found it, not as planning reports it",
+        file=VERIFY_API,
+        old="            if issue.kind is found.kind and _same_circle(issue.cycle, found.cycle):\n",
+        new="            if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: raise_if_failed never raises",
+        file=VERIFY_API,
+        old=("        if not self.ok:\n            raise VerificationError(self)\n"),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: an incomplete report is rendered as a verdict",
+        file=VERIFY_API,
+        old=("        if self.incomplete:\n            head = (\n"),
+        new=("        if False:\n            head = (\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the unused bindings are not rendered",
+        file=VERIFY_API,
+        old=(
+            "        if self.unused:\n"
+            '            lines = ["never selected under any permitted activation:"]\n'
+        ),
+        new=(
+            "        if False:\n"
+            '            lines = ["never selected under any permitted activation:"]\n'
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a failure does not say that it shows under more activations",
+        file=VERIFY_API,
+        old='        more = f" (and under {self.regions - 1} more)" if self.regions > 1 else ""\n',
+        new='        more = ""\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: a budget that is not positive is accepted",
+        file=INJECTOR,
+        old="        if budget is not None and budget <= 0:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: the budget is not passed on",
+        file=INJECTOR,
+        old="            DEFAULT_BUDGET if budget is None else budget,\n",
+        new="            DEFAULT_BUDGET,\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="report: allow_unused is not passed on",
+        file=INJECTOR,
+        old="            allow_unused,\n",
+        new="            False,\n",
+        tests=HIGH_TESTS,
+    ),
+)
+
+PROVISION_MUTANTS: Final = (
+    # ---- provisioning (spec-api §10) ----
+    Mutant(
+        name="produce: a plan that needs an event loop is executed without one",
+        file=PROVISION,
+        old="    if not may_await:\n",
+        new="    if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a closed parent locator is accepted",
+        file=PROVISION,
+        old="    if parent is not None and parent.closed:\n",
+        new="    if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a missing import is found only when a step needs it",
+        file=PROVISION,
+        old="        if step.kind is StepKind.IMPORT and (parent is None or not parent.has(step.key)):\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a local dependency without a value is accepted",
+        file=PROVISION,
+        old="        if step.kind is StepKind.LOCAL and step.key not in local:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: what a provider acquired is not recorded",
+        file=PROVISION,
+        old="                    self.components.held.append(held)\n",
+        new="                    del held\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the failures of releasing are not in the error of the provider",
+        file=PROVISION,
+        old="        cleanup = await _abandon(self.locator)\n",
+        new="        cleanup = None\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: an interrupt leaves what was acquired unreleased",
+        file=PROVISION,
+        old="        cleanup = await _abandon(locator)\n",
+        new="        cleanup = None\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a failure of releasing is not noted on an interrupt",
+        file=PROVISION,
+        old='            annotate(stop, f"releasing what had been acquired also failed: {cleanup}")\n',
+        new="            pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the failure of a provider is raised as it is",
+        file=PROVISION,
+        old=(
+            "        except Exception as error:\n"
+            "            raise await self._failed(step, call, error_text(error)) from error\n"
+        ),
+        new=("        except Exception:\n            raise\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the error of a provider is not raised from its cause",
+        file=PROVISION,
+        old="            raise await self._failed(step, call, error_text(error)) from error\n",
+        new="            raise await self._failed(step, call, error_text(error)) from None\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the result of a modification is dropped",
+        file=PROVISION,
+        old="                    value = await self._provide(step, modification, value)\n",
+        new="                    await self._provide(step, modification, value)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a member that cannot be in a set fails as it is",
+        file=PROVISION,
+        old=(
+            "                    except Exception as error:\n"
+            '                        reason = f"its result cannot be a member of a set: {error_text(error)}"\n'
+            "                        raise await self._failed(step, element, reason) from error\n"
+        ),
+        new=("                    except Exception:\n                        raise\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: nothing is injected into a factory",
+        file=PROVISION,
+        old="                injected = self._arguments(call, functoid, so_far)\n",
+        new="                injected: dict[str, object] = {}\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: an automatic logger is the root logger",
+        file=PROVISION,
+        old="                    arguments[param.name] = logging.getLogger(functoid.name)\n",
+        new="                    arguments[param.name] = logging.getLogger()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: an absent optional parameter receives None instead of its default",
+        file=PROVISION,
+        old=("                case Source.ABSENT:\n                    pass\n"),
+        new=(
+            "                case Source.ABSENT:\n"
+            "                    arguments[param.name] = None\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: a component of the parent wins over the one that the plan made",
+        file=PROVISION,
+        old=("        if key in instances:\n            return instances[key]\n"),
+        new=(
+            "        if key in instances and (self.parent is None or not self.parent.has(key)):\n"
+            "            return instances[key]\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the keys that were constructed are not recorded",
+        file=PROVISION,
+        old="        self.components.made.append(step.key)\n",
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the event loop gets no turn after the last step",
+        file=PROVISION,
+        old="            await asyncio.sleep(0)\n",
+        new="            pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the runs of a subcontext are children of the parent of its locator",
+        file=PROVISION,
+        old="                    step.key, local_keys, result, step.subplan, self.locator, execute, {}\n",
+        new="                    step.key, local_keys, result, step.subplan, self.parent or self.locator, execute, {}\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the parent locator is not passed to the execution",
+        file=INJECTOR,
+        old="        return complete(execute(plan, self._parent, {}, False))\n",
+        new="        return complete(execute(plan, None, {}, False))\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: produce_async refuses what is asynchronous",
+        file=INJECTOR,
+        old="        return await execute(plan, self._parent, {}, True)\n",
+        new="        return await execute(plan, self._parent, {}, False)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="produce: the parent locator is ignored by planning",
+        file=INJECTOR,
+        old="        return _planner.nothing_outside if self._parent is None else self._parent.has\n",
+        new="        return _planner.nothing_outside\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: the components are not released after the function",
+        file=INJECTOR,
+        old=(
+            "        with self.produce(plan) as locator:\n"
+            "            # through the functoid that was planned: the function is read once\n"
+            "            return call_in(locator, consumer)\n"
+        ),
+        new=("        locator = self.produce(plan)\n        return call_in(locator, consumer)\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: produce_run accepts a function declared with async def",
+        file=INJECTOR,
+        old=("        if consumer.is_async:\n            raise DistageError(\n"),
+        new=("        if False:\n            raise DistageError(\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: the parameters of the function are not roots",
+        file=INJECTOR,
+        old=(
+            "        plan = _planner.plan_for(input, consumer, self._outside())\n"
+            "        with self.produce(plan) as locator:\n"
+        ),
+        new=(
+            "        plan = _planner.plan(input, self._outside())\n"
+            "        with self.produce(plan) as locator:\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: produce_run_async does not await the function",
+        file=INJECTOR,
+        old=(
+            "            if consumer.is_async:\n"
+            "                return await typing.cast(Awaitable[object], result)\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    # ---- locators and the release of resources ----
+    Mutant(
+        name="locator: releases run in the order of acquisition",
+        file=LOCATOR,
+        old="    for item in reversed(held):\n",
+        new="    for item in held:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a release that fails stops the others",
+        file=LOCATOR,
+        old=(
+            "            failures.append(error)\n"
+            '            texts.append(f"release of {item.key}: {error_text(error)}")\n'
+        ),
+        new='            raise ReleaseError(f"release of {item.key}: {error_text(error)}", [error]) from None\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: the failures of releases are swallowed",
+        file=LOCATOR,
+        old=("    if cleanup is not None:\n        raise cleanup\n"),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: an interrupt of a release stops the others",
+        file=LOCATOR,
+        old=(
+            "        except BaseException as stop:\n"
+            "            if interruption is None:\n"
+            "                interruption = stop\n"
+            "            else:\n"
+            "                annotate(\n"
+            "                    interruption,\n"
+            '                    f"the release of {item.key} was interrupted as well: {error_text(stop)}",\n'
+            "                )\n"
+        ),
+        new=("        except BaseException:\n            raise\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: an interrupt of a release is swallowed",
+        file=LOCATOR,
+        old="        raise interruption\n",
+        new="        pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: the failures of other releases are not noted on an interrupt",
+        file=LOCATOR,
+        old='            annotate(interruption, f"releases failed as well: {cleanup}")\n',
+        new="            pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a failed release has no note that names its key",
+        file=LOCATOR,
+        old='            annotate(error, f"raised by the release of {item.key}")\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: components can be read after close",
+        file=LOCATOR,
+        old=(
+            "        if self._closed:\n"
+            '            raise LocatorClosedError("the locator is closed")\n'
+        ),
+        new="        pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a closed locator still has its components",
+        file=LOCATOR,
+        old="        return not self._closed and self._find(wanted) is not _Absent.ABSENT\n",
+        new="        return self._find(wanted) is not _Absent.ABSENT\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a child does not see the components of its parent",
+        file=LOCATOR,
+        old="            at = at._parent\n",
+        new="            at = None\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a component that is None is missing",
+        file=LOCATOR,
+        old="            if value is not _Absent.ABSENT:\n",
+        new="            if value is not _Absent.ABSENT and value is not None:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: get returns a marker for a missing component",
+        file=LOCATOR,
+        old=(
+            "        if value is _Absent.ABSENT:\n            raise MissingInstanceError(wanted)\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: find raises for a missing component",
+        file=LOCATOR,
+        old="        return None if value is _Absent.ABSENT else typing.cast(T, value)\n",
+        new=(
+            "        if value is _Absent.ABSENT:\n"
+            "            raise MissingInstanceError(wanted)\n"
+            "        return typing.cast(T, value)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a key given together with a name is accepted",
+        file=LOCATOR,
+        old=("        if name is not None:\n            raise DefinitionError(\n"),
+        new=("        if False:\n            raise DefinitionError(\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: close releases what must be awaited",
+        file=LOCATOR,
+        old="            if not asynchronous:\n",
+        new="            if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a locator that refuses to close synchronously counts as closed",
+        file=LOCATOR,
+        old=("            held = self._components.held\n            if not asynchronous:\n"),
+        new=(
+            "            held = self._components.held\n"
+            "            self._closed = True\n"
+            "            if not asynchronous:\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: closing does not mark the locator as closed",
+        file=LOCATOR,
+        old=("            self._closed = True\n            taken = list(held)\n"),
+        new="            taken = list(held)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: closing again releases again",
+        file=LOCATOR,
+        old="            held.clear()\n",
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: close does not hold the lock while it releases",
+        file=LOCATOR,
+        old=(
+            "        with self._closing:\n"
+            "            complete(_release(self._take(asynchronous=False)))\n"
+        ),
+        new="        complete(_release(self._take(asynchronous=False)))\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a locator that was never closed warns of nothing",
+        file=LOCATOR,
+        old=('        if held:\n            keys = ", ".join(str(item.key) for item in held)\n'),
+        new=('        if False:\n            keys = ", ".join(str(item.key) for item in held)\n'),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: leaving a with block does not close",
+        file=LOCATOR,
+        old=("            self.close()\n        except ReleaseError as cleanup:\n"),
+        new=("            pass\n        except ReleaseError as cleanup:\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: leaving an async with block does not close",
+        file=LOCATOR,
+        old=("            await self.aclose()\n        except ReleaseError as cleanup:\n"),
+        new=("            pass\n        except ReleaseError as cleanup:\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a failure of closing replaces an interrupt",
+        file=LOCATOR,
+        old="    if failure is None or isinstance(failure, Exception):\n",
+        new="    if True:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a failure of closing after an exception is only a note",
+        file=LOCATOR,
+        old="    if failure is None or isinstance(failure, Exception):\n",
+        new="    if failure is None:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="locator: a failure of closing is not raised from the exception of the block",
+        file=LOCATOR,
+        old="        raise cleanup from failure\n",
+        new="        raise cleanup from None\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: the automatic logger wins over a component",
+        file=LOCATOR,
+        old=(
+            "        if locator.has(param.key):\n"
+            "            arguments[param.name] = locator.get(param.key)\n"
+            "        elif param.auto_logger:\n"
+            "            arguments[param.name] = logging.getLogger(functoid.name)\n"
+        ),
+        new=(
+            "        if param.auto_logger:\n"
+            "            arguments[param.name] = logging.getLogger(functoid.name)\n"
+            "        elif locator.has(param.key):\n"
+            "            arguments[param.name] = locator.get(param.key)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: a required parameter without a component is left out",
+        file=LOCATOR,
+        old="        elif not param.optional:\n",
+        new="        elif False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: the logger of a function is the root logger",
+        file=LOCATOR,
+        old="            arguments[param.name] = logging.getLogger(functoid.name)\n",
+        new="            arguments[param.name] = logging.getLogger()\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: a missing component does not say which parameter needs it",
+        file=LOCATOR,
+        old='            error.add_note(f"needed by the parameter {param.name!r} of {functoid.name}")\n',
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="run: run accepts a function declared with async def",
+        file=LOCATOR,
+        old=("        if functoid.is_async:\n            raise DistageError(\n"),
+        new=("        if False:\n            raise DistageError(\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="diagnostics: an exception whose text cannot be built stops the report",
+        file=LOCATOR,
+        old=("    try:\n        text = str(error)\n    except Exception:\n        return name\n"),
+        new="    text = str(error)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="diagnostics: an exception that takes no notes stops the cleanup",
+        file=LOCATOR,
+        old=("    try:\n        error.add_note(note)\n    except Exception:\n        return\n"),
+        new="    error.add_note(note)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="diagnostics: an exception without a text is rendered with a colon",
+        file=LOCATOR,
+        old='    return f"{name}: {text}" if text else name\n',
+        new='    return f"{name}: {text}"\n',
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="error: a provisioning error does not name its provider",
+        file=ERRORS,
+        old="        elif provider is None:\n",
+        new="        elif True:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="error: the failures of the cleanup are left out of a provisioning error",
+        file=ERRORS,
+        old=("        if cleanup is not None:\n            message += "),
+        new=("        if False:\n            message += "),
+        tests=HIGH_TESTS,
+    ),
+    # ---- factories ----
+    Mutant(
+        name="factory: too many positional arguments are accepted",
+        file=FACTORY,
+        old="        if len(args) > len(assisted):\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: an argument given by position and by name is accepted",
+        file=FACTORY,
+        old=(
+            "            if name in given:\n"
+            '                problems.append(f"{name!r} is given by position and by name")\n'
+            "            elif name in names:\n"
+        ),
+        new="            if name in names:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: an injected parameter can be given by name",
+        file=FACTORY,
+        old='                problems.append(f"{name!r} is injected and cannot be given")\n',
+        new="                given[name] = value\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: an argument that names no parameter is ignored",
+        file=FACTORY,
+        old='                problems.append(f"no parameter {name!r}")\n',
+        new="                pass\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: a missing assisted argument is accepted",
+        file=FACTORY,
+        old="            if param.name not in given and not param.optional\n",
+        new="            if False\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: an optional assisted parameter must be given",
+        file=FACTORY,
+        old="            if param.name not in given and not param.optional\n",
+        new="            if param.name not in given\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: a call loses what was injected",
+        file=FACTORY,
+        old="        return {**self._injected, **given}\n",
+        new="        return dict(given)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: positional arguments fill the assisted parameters last first",
+        file=FACTORY,
+        old="            param.name: value for param, value in zip(assisted, args, strict=False)\n",
+        new="            param.name: value for param, value in zip(reversed(assisted), args, strict=False)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: an assisted parameter cannot be given by name",
+        file=FACTORY,
+        old=("            elif name in names:\n                given[name] = value\n"),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: create runs a constructor declared with async def",
+        file=FACTORY,
+        old=("        if self._functoid.is_async:\n            raise DistageError(\n"),
+        new=("        if False:\n            raise DistageError(\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: create_async does not await the constructor",
+        file=FACTORY,
+        old=(
+            "        if self._functoid.is_async:\n"
+            "            return await typing.cast(Awaitable[X], made)\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="factory: the error does not list the assisted parameters",
+        file=FACTORY,
+        old='                f"(assisted parameters: {listed})"\n',
+        new='                ""\n',
+        tests=HIGH_TESTS,
+    ),
+    # ---- subcontexts ----
+    Mutant(
+        name="subcontext: a local dependency that is not declared is accepted",
+        file=SUBCONTEXT,
+        old="        if wanted not in self._declared:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: a local dependency given twice is accepted",
+        file=SUBCONTEXT,
+        old="        if wanted in self._provided:\n",
+        new="        if False:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: provide changes the subcontext it is called on",
+        file=SUBCONTEXT,
+        old=("        return Subcontext(\n            self._key,\n            self._declared,\n"),
+        new=(
+            "        self._provided[wanted] = value\n"
+            "        return Subcontext(\n"
+            "            self._key,\n"
+            "            self._declared,\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: a local dependency that is not given is found by a constructor",
+        file=SUBCONTEXT,
+        old=("        if missing:\n            noun = "),
+        new=("        if False:\n            noun = "),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: a value that the run does not need is passed to it",
+        file=SUBCONTEXT,
+        old="        local = {key: self._provided[key] for key in needed}\n",
+        new="        local = dict(self._provided)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: runs are children of the parent of the locator that holds the subcontext",
+        file=SUBCONTEXT,
+        old="        return self._execute(self._plan, self._parent, local, may_await)\n",
+        new="        return self._execute(self._plan, self._parent.parent, local, may_await)\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: the components of a run are not released",
+        file=SUBCONTEXT,
+        old=(
+            "        with complete(self._run(may_await=False)) as child:\n"
+            "            yield child.get(self._result)\n"
+        ),
+        new=(
+            "        child = complete(self._run(may_await=False))\n"
+            "        yield child.get(self._result)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: the components of an asynchronous run are not released",
+        file=SUBCONTEXT,
+        old=(
+            "        async with await self._run(may_await=True) as child:\n"
+            "            yield child.get(self._result)\n"
+        ),
+        new=(
+            "        child = await self._run(may_await=True)\n"
+            "        yield child.get(self._result)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: a run gives the subcontext instead of what it makes",
+        file=SUBCONTEXT,
+        old=(
+            "        with complete(self._run(may_await=False)) as child:\n"
+            "            yield child.get(self._result)\n"
+        ),
+        new=(
+            "        with complete(self._run(may_await=False)) as child:\n"
+            "            yield child.get(self._key)\n"
+        ),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: produce_run accepts a function declared with async def",
+        file=SUBCONTEXT,
+        old=(
+            "        if callable_kind(fn) is CallableKind.COROUTINE:\n"
+            "            raise DistageError(\n"
+        ),
+        new=("        if False:\n            raise DistageError(\n"),
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: the asynchronous run refuses what is asynchronous",
+        file=SUBCONTEXT,
+        old="        async with await self._run(may_await=True) as child:\n",
+        new="        async with await self._run(may_await=False) as child:\n",
+        tests=HIGH_TESTS,
+    ),
+    Mutant(
+        name="subcontext: produce_run_async does not await the function",
+        file=SUBCONTEXT,
+        old=(
+            "            if callable_kind(fn) is CallableKind.COROUTINE:\n"
+            "                return await typing.cast(Awaitable[object], result)\n"
+        ),
+        new="",
+        tests=HIGH_TESTS,
+    ),
+)
+
+MUTANTS: Final[tuple[Mutant, ...]] = (
+    *SOLVER_MUTANTS,
+    *CLI_MUTANTS,
+    *DEFINITION_MUTANTS,
+    *PLANNING_MUTANTS,
+    *REPORT_MUTANTS,
+    *PROVISION_MUTANTS,
+)
