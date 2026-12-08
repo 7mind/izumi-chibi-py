@@ -27,11 +27,12 @@ from typing import Final, assert_never
 
 from tools.mutate.mutants import MUTANTS, Mutant
 
-# What the tests need of the project, relative to its root.
-COPIED: Final = ("src", "tests", "pyproject.toml")
+# What the tests need of the project, relative to its root: the tests of the documents read the
+# README, the documents and the examples.
+COPIED: Final = ("src", "tests", "pyproject.toml", "README.md", "docs", "examples")
 SOURCES: Final = "src"
-# Not copied: caches of the working tree would hide a mutant or cost time.
-IGNORED: Final = ("__pycache__", ".*", "*.pyc")
+# Not copied: caches of the working tree would hide a mutant or cost time, and drafts are local.
+IGNORED: Final = ("__pycache__", ".*", "*.pyc", "drafts")
 
 # The exit codes of pytest.
 PYTEST_PASSED: Final = 0

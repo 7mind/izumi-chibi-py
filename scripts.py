@@ -17,7 +17,7 @@ from pathlib import Path
 SUPPORTED_PYTHONS = ("3.12", "3.13", "3.14")
 
 # What mypy checks.
-TYPECHECKED = ("src", "tests", "tools")
+TYPECHECKED = ("src", "tests", "tools", "examples")
 
 # What a source distribution may hold, as paths below its top directory. Anything else in it is a
 # file of the checkout that was packed by accident.
@@ -25,6 +25,7 @@ SDIST_ALLOWED = (
     "src/",
     "tests/",
     "docs/",
+    "examples/",
     "README.md",
     "LICENSE",
     "pyproject.toml",
@@ -87,8 +88,8 @@ def run_lint() -> int:
 
 
 def run_typecheck() -> int:
-    """Run mypy on the sources, the tests and the tools for the oldest and the newest supported
-    Python, and pyright on the sources.
+    """Run mypy on the sources, the tests, the tools and the examples for the oldest and the
+    newest supported Python, and pyright on the sources.
 
     What a checker infers depends on the Python it targets: from 3.13 on, for example, a frozen
     dataclass gets a __replace__ method that makes its type parameters invariant.

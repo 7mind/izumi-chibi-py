@@ -15,6 +15,7 @@ include = [
     "/src",
     "/tests",
     "/docs",
+    "/examples",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",
@@ -60,7 +61,6 @@ dev = [
     #
     "pytest>=8.4.1",
     "pytest-cov>=6.2.1",
-    "phmdoctest>=1.4.0",
 ]
 
 # Development scripts
