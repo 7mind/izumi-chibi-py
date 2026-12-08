@@ -41,6 +41,11 @@ class Failure:
         return f"{self.issue}\n    under: {self.under}{more}\n    counterexample: {self.counterexample}"
 
 
+# What planning makes of a key that lies on a cycle: it has its bindings, or it passes the question
+# on to its fallback.
+_ON_A_CIRCLE = frozenset({solver.Status.BOUND, solver.Status.DELEGATED})
+
+
 def _plural(count: int, noun: str) -> str:
     return f"1 {noun}" if count == 1 else f"{count} {noun}s"
 
@@ -213,14 +218,29 @@ def _counterexample_issue(translation: Translation, finding: solver.Finding) -> 
     """
     solution = translation.compiled.solve(finding.example)
     found = finding.issue
+    if found.kind is solver.IssueKind.CYCLE:
+        # Planning may close the same circle at another key: then the issue is the one of
+        # planning. It may also close other circles only, since it reports one circle per edge
+        # that leads back and not every circle: then the circle of the finding is described as
+        # it lies in that solution, which selects every edge of it.
+        for issue in solution.issues:
+            if issue.kind is found.kind and _same_circle(issue.cycle, found.cycle):
+                return translation.issue(solution, issue)
+        assert all(solution.status[key] in _ON_A_CIRCLE for key in found.cycle), (
+            f"planning under the counterexample {finding.example} does not reach {found}"
+        )
+        return translation.issue(solution, found)
     for issue in solution.issues:
-        if issue.kind is not found.kind:
-            continue
-        # planning may close the same circle at another key, or meet another circle first
-        if issue.kind is solver.IssueKind.CYCLE or (
-            issue.key == found.key and issue.bindings == found.bindings
-        ):
+        if (issue.kind, issue.key, issue.bindings) == (found.kind, found.key, found.bindings):
             return translation.issue(solution, issue)
     raise AssertionError(
         f"planning under the counterexample {finding.example} does not report {found}"
     )
+
+
+def _same_circle(circle: tuple[int, ...], other: tuple[int, ...]) -> bool:
+    """Whether two cycles are one circle of keys, entered at different keys."""
+    if len(circle) != len(other) or other[0] not in circle:
+        return False
+    at = circle.index(other[0])
+    return circle[at:] + circle[:at] == other
