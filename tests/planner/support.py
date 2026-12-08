@@ -239,6 +239,10 @@ class Outside(Locator):
 class Everything(Locator):
     """A parent locator that has every key."""
 
+    def __init__(self) -> None:
+        # as far as planning sees a parent locator, it has no content
+        pass
+
     def has(self, key: DIKey[object] | type[object], name: str | None = None) -> bool:
         return (key, name) is not None
 
