@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import builtins
 import enum
-import types
 import typing
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -34,7 +33,7 @@ from izumi.distage.bindings import (
 )
 from izumi.distage.factory import Factory
 from izumi.distage.functoid import Functoid, Passing
-from izumi.distage.keys import DefinitionError, DIKey, key_of
+from izumi.distage.keys import DefinitionError, DIKey, applied, key_of
 from izumi.distage.lifecycle import Lifecycle
 from izumi.distage.origin import Origin
 from izumi.distage.subcontext import Subcontext
@@ -639,7 +638,7 @@ class ModuleDef:
     def many[T](self, tpe: type[T]) -> SetDSL[T]:
         """Declare the set of `tpe`, the component of the key ``set[tpe]``, and start adding to it."""
         element = DIKey.of(tpe)
-        key = key_of(types.GenericAlias(set, (element.tpe,)), element.name)
+        key = key_of(applied(set, element.tpe), element.name)
         definition = _Set(key, Origin.of_caller(), [], None)
         self._entries.append(definition)
         return SetDSL(definition)
@@ -653,7 +652,7 @@ class ModuleDef:
     def make_subcontext[T](self, tpe: type[T]) -> SubcontextDSL[T]:
         """Start the definition of the subcontext that makes a `tpe`: the key ``Subcontext[tpe]``."""
         produced = DIKey.of(tpe)
-        key = key_of(types.GenericAlias(Subcontext, (produced.tpe,)), produced.name)
+        key = key_of(applied(Subcontext, produced.tpe), produced.name)
         result = key_of(produced.tpe)
         definition = _Sub(key, result, Origin.of_caller(), [], None, [], None)
         self._entries.append(definition)

@@ -31,6 +31,8 @@ T = TypeVar("T")
 type Url = str
 type Replica = Annotated[Service, Id("replica")]
 type Pair[A] = tuple[A, A]
+type Reverse[A, B] = dict[B, A]
+type Identity[A] = A
 type Tree = list[Tree]
 
 
@@ -184,7 +186,6 @@ def test_a_parameterised_generic_class_is_a_key_of_its_own() -> None:
 def test_a_type_alias_stands_for_its_value() -> None:
     assert key_of(Url) == DIKey.of(str)
     assert key_of(Replica) == DIKey.of(Service, "replica")
-    assert key_of(Pair[int]) == key_of(tuple[int, int])
     assert key_of(list[Url]) == key_of(list[str])
 
 
@@ -308,3 +309,64 @@ def test_a_definition_error_renders_position_key_and_problems() -> None:
     assert str(DefinitionError(["it is wrong"], origin=None, key=None)) == "it is wrong"
     several = DefinitionError(["first", "second"], origin=origin, key=None)
     assert str(several) == "app/modules.py:12: 2 problems\n    first\n    second"
+
+
+# ---- corrections after the review ----
+
+
+def test_an_application_of_a_generic_type_alias_is_refused() -> None:
+    forms: list[object] = [Pair[int], Reverse[int, str], Identity[int], list[Pair[int]]]
+    for form in forms:
+        with pytest.raises(DefinitionError) as raised:
+            key_of(form)
+        assert "applies a generic type alias" in raised.value.problems[0], form
+        assert "write the type it stands for" in raised.value.problems[0], form
+
+
+def test_a_name_that_is_not_a_string_is_refused() -> None:
+    with pytest.raises(DefinitionError, match="the name of a key is a str, not 3") as raised:
+        line = here(1)
+        DIKey.of(Service, untyped(3))
+    assert raised.value.origin == Origin(__file__, line)
+    with pytest.raises(DefinitionError, match="the name of a key is a str, not b'x'"):
+        DIKey(Service, untyped(b"x"))
+    with pytest.raises(DefinitionError, match="the name of a key is a str, not None"):
+        DIKey.of(Service).named(untyped(None))
+    with pytest.raises(DefinitionError, match="the name of a key is a str, not 3"):
+        key_of(Service, untyped(3))
+
+
+def test_an_id_that_is_not_a_string_is_refused_where_it_is_written() -> None:
+    with pytest.raises(DefinitionError, match="the value of an Id is a str, not 3") as raised:
+        line = here(1)
+        Id(untyped(3))
+    assert raised.value.origin == Origin(__file__, line)
+
+
+def test_a_form_that_needs_no_change_is_kept_as_the_same_object() -> None:
+    class Tagged:
+        seen: typing.ClassVar[list[object]] = []
+
+        def __class_getitem__(cls, item: object) -> object:
+            cls.seen.append(item)
+            return types.GenericAlias(cls, untyped(item))
+
+    custom = untyped(Tagged)[int]
+    assert key_of(custom).tpe is custom
+    assert Tagged.seen == [int]
+    for form in (Box[int], list[int], dict[str, list[int]], collections.abc.Sequence[int]):
+        assert key_of(form).tpe is form
+
+
+def test_a_rebuilt_form_gets_a_single_argument_unwrapped() -> None:
+    class Tagged:
+        seen: typing.ClassVar[list[object]] = []
+
+        def __class_getitem__(cls, item: object) -> object:
+            cls.seen.append(item)
+            return types.GenericAlias(cls, untyped(item))
+
+    key = key_of(untyped(Tagged)[old("List")[int]])
+    assert Tagged.seen[-1] == list[int]
+    assert typing.get_args(key.tpe) == (list[int],)
+    assert key == key_of(untyped(Tagged)[list[int]])

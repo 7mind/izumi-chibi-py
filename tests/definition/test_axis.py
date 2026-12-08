@@ -5,7 +5,15 @@ import enum
 
 import pytest
 
-from izumi.distage import Activation, ActivationError, Axis, DefinitionError, Origin, StandardAxis
+from izumi.distage import (
+    Activation,
+    ActivationError,
+    Axis,
+    DefinitionError,
+    ModuleDef,
+    Origin,
+    StandardAxis,
+)
 from izumi.distage.axis import axis_problems, choices_problems
 from tests.definition.support import here, this_file, untyped
 
@@ -190,3 +198,24 @@ def test_an_invalid_activation_lists_every_problem_and_the_line_of_the_caller() 
     assert error.origin == Origin(__file__, line)
     assert len(error.problems) == 2
     assert str(error).startswith(f"{this_file(__file__)}:{line}: invalid activation: 2 problems")
+
+
+class Mixed(str, Axis):
+    Europe = "europe"
+    Asia = "asia"
+
+
+def test_an_axis_that_mixes_in_a_data_type_is_refused_at_first_use() -> None:
+    message = (
+        'the axis "mixed" mixes in the data type str, so its choices are compared by value: '
+        "an axis is a plain subclass of Axis"
+    )
+    with pytest.raises(ActivationError) as raised:
+        Activation(Mixed.Europe)
+    assert message in raised.value.problems[0]
+    with pytest.raises(ActivationError, match="mixes in the data type str"):
+        Activation.empty().choice_of(Mixed)
+    with pytest.raises(DefinitionError, match="mixes in the data type str"):
+        ModuleDef().make(int).tagged(Mixed.Asia)
+    # rendering a choice of such an axis does not raise
+    assert str(Mixed.Europe) == "mixed:europe"
