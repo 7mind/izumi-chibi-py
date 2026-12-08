@@ -17,6 +17,7 @@ from izumi.distage.roles import (
     RoleService,
     RoleTag,
     RoleTask,
+    ShutdownInitiator,
     Stop,
 )
 from tests.roles.support import (
@@ -24,6 +25,7 @@ from tests.roles.support import (
     Flavour,
     Journal,
     Surroundings,
+    Unprintable,
     descriptor,
     fail,
     s,
@@ -170,6 +172,27 @@ def test_main_prints_every_failure_of_the_launch(capsys: pytest.CaptureFixture[s
         "the service :b failed to start: ValueError: boom\n"
         "the service :a failed to stop: ValueError: stuck (2 sub-exceptions)\n"
     )
+
+
+def test_main_exits_with_status_1_for_a_cause_of_the_shutdown(
+    flavour: Flavour, capsys: pytest.CaptureFixture[str]
+) -> None:
+    journal = Journal()
+
+    def giving_up(shutdown: ShutdownInitiator) -> RoleService:
+        return flavour.new_service(journal, "s", on_start=lambda: shutdown.initiate(Unprintable()))
+
+    module = ModuleDef()
+    tag = RoleTag(descriptor("s"), RoleKind.SERVICE)
+    module.make(RoleService).named("s").annotated(tag).using().func(giving_up)
+
+    with pytest.raises(SystemExit) as raised:
+        main(RoleAppMain(module), "-ll", "error", ":s")
+
+    # also for a cause whose text cannot be built
+    assert raised.value.code == 1
+    assert capsys.readouterr().err == "Unprintable\n"
+    assert journal.events == ["start s()", "stop s"]
 
 
 # ---- signals ----

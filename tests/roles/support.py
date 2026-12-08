@@ -14,6 +14,7 @@ from typing import Any
 
 from izumi.distage import Axis, DIKey, Functoid, Lifecycle, ModuleDef, cli
 from izumi.distage.roles import (
+    RoleAppError,
     RoleAppMain,
     RoleDescriptor,
     RoleKind,
@@ -35,6 +36,21 @@ class Repo(Axis):
 class World(Axis):
     Real = enum.auto()
     Mock = enum.auto()
+
+
+class Region(Axis):
+    """An axis whose name and whose choices are written in mixed case."""
+
+    EuWest = enum.auto()
+    UsEast = enum.auto()
+
+    @classmethod
+    def axis_name(cls) -> str:
+        return "DataRegion"
+
+    @property
+    def choice_name(self) -> str:
+        return self.name
 
 
 class Halt(BaseException):
@@ -282,6 +298,27 @@ SYNC = Flavour(False)
 ASYNC = Flavour(True)
 
 
+class Unprintable(Exception):
+    """An exception whose text cannot be built."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("this exception has no text")
+
+
+class UnprintableRoleError(RoleAppError):
+    """An error of the launcher's own kind whose text cannot be built."""
+
+    def __str__(self) -> str:
+        raise RuntimeError("this error has no text")
+
+
+def cancel_launch() -> None:
+    """Request the cancellation of the task that runs the launch, from a role."""
+    task = asyncio.current_task()
+    assert task is not None
+    task.cancel()
+
+
 def fail(error: BaseException) -> Hook:
     """A hook that raises the error."""
 
@@ -387,10 +424,12 @@ def refused(app: RoleAppMain, args: Sequence[str], *parts: str) -> Result:
 class Background:
     """A launch that runs as a task of the event loop of the test, until something stops it."""
 
-    def __init__(self, app: RoleAppMain, *args: str) -> None:
+    def __init__(self, app: RoleAppMain, *args: str, exit_immediately: bool = False) -> None:
         self.out = io.StringIO()
         self.log = io.StringIO()
-        self.task = asyncio.ensure_future(app.run_async(args, stdout=self.out, stderr=self.log))
+        self.task = asyncio.ensure_future(
+            app.run_async(args, stdout=self.out, stderr=self.log, exit_immediately=exit_immediately)
+        )
 
     async def outcome(self) -> BaseException | None:
         """Wait for the end of the launch and return what it raised, if anything."""

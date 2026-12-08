@@ -291,6 +291,106 @@ def test_a_json_line_keeps_its_own_fields_and_renders_what_json_cannot_express()
     assert entry["value"] == "{1}"
 
 
+def strict(line: str) -> dict[str, object]:
+    """Decode a line as JSON proper: the constants NaN and Infinity are no JSON."""
+
+    def refuse(constant: str) -> object:
+        raise AssertionError(f"{constant} is not JSON: {line}")
+
+    entry: dict[str, object] = json.loads(line, parse_constant=refuse)
+    return entry
+
+
+class Speechless:
+    """A value that can be rendered in no way."""
+
+    def __repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+    def __str__(self) -> str:
+        raise RuntimeError("no str")
+
+
+def awkward_values() -> dict[str, object]:
+    circular: list[object] = [1]
+    circular.append(circular)
+    return {
+        "nan": float("nan"),
+        "inf": float("inf"),
+        "minus": float("-inf"),
+        "nested": {"values": [1.5, float("nan")], "fine": True},
+        "bytes": b"raw",
+        "keys": {(1, 2): "tuple key"},
+        "circular": circular,
+        "object": object,
+        "members": {1, 2} - {2},
+        "inside": ["a", Speechless],
+        "speechless": Speechless(),
+        "fine": {"list": [1, 2.5, None, "x"], "flag": False},
+    }
+
+
+class Awkward(RoleTask):
+    descriptor = RoleDescriptor("awkward")
+
+    def __init__(self, log: logging.Logger) -> None:
+        self.log = log
+
+    @typing.override
+    def start(self, args: cli.EntrypointArgs) -> None:
+        self.log.info("awkward", extra=awkward_values())
+        self.log.info("badly %d formatted", "message")
+        self.log.info("after")
+
+
+def awkward() -> RoleAppMain:
+    module = RoleModuleDef()
+    module.make_role(Awkward)
+    return RoleAppMain(module)
+
+
+def test_a_json_line_is_valid_json_whatever_a_record_holds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = must_launch(awkward(), "-lf", "json", ":awkward")
+
+    entries = [strict(line) for line in result.stderr.splitlines()]
+    by_message = {str(entry["message"]): entry for entry in entries}
+    entry = by_message["awkward"]
+    # what JSON cannot express, anywhere in a value, is written as the repr of the value
+    assert entry["nan"] == "nan" and entry["inf"] == "inf" and entry["minus"] == "-inf"
+    assert entry["nested"] == "{'values': [1.5, nan], 'fine': True}"
+    assert entry["bytes"] == "b'raw'"
+    assert entry["keys"] == "{(1, 2): 'tuple key'}"
+    assert entry["circular"] == "[1, [...]]"
+    assert entry["object"] == "<class 'object'>"
+    assert entry["members"] == "{1}"
+    assert entry["inside"] == ["a", repr(Speechless)]
+    assert entry["speechless"] == "<Speechless>"
+    # and what it can express stays structured
+    assert entry["fine"] == {"list": [1, 2.5, None, "x"], "flag": False}
+    # a message that cannot be formatted is written as it was given, and the log goes on
+    assert "'badly %d formatted' % ('message',)" in by_message
+    assert "after" in by_message
+    # nothing was left to the error reporting of `logging`
+    assert capsys.readouterr().err == ""
+
+
+def test_a_text_line_is_written_whatever_a_record_holds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = must_launch(awkward(), ":awkward")
+
+    lines = {line.split(": ", 1)[1] for line in result.stderr.splitlines()}
+    (line,) = [line for line in lines if line.startswith("awkward ")]
+    assert " nan=nan inf=inf minus=-inf " in line
+    assert " speechless=<Speechless> " in line
+    assert f' inside="[a, {Speechless!r}]" ' in line
+    assert "'badly %d formatted' % ('message',)" in lines
+    assert "after" in lines
+    assert capsys.readouterr().err == ""
+
+
 def test_an_application_that_binds_a_logger_of_its_own_gets_that_one() -> None:
     own = logging.Logger("own")
     collected = Collecting()

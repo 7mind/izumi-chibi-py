@@ -3,6 +3,8 @@
 import asyncio
 import typing
 
+import pytest
+
 from izumi.distage import ModuleDef, PlanningError, cli
 from izumi.distage.roles import (
     ALL_ROLES_DESCRIPTOR,
@@ -29,7 +31,10 @@ from tests.roles.support import (
     Repo,
     SyncService,
     SyncTask,
+    Unprintable,
+    UnprintableRoleError,
     World,
+    cancel_launch,
     declare_task,
     descriptor,
     fail,
@@ -199,12 +204,29 @@ def test_services_of_the_lot_that_fail_to_stop_are_all_reported(flavour: Flavour
     assert journal.events[3:] == ["stop c", "stop b", "stop a"]
 
 
-def test_a_cancellation_is_delivered_between_two_roles_of_the_lot_that_never_wait() -> None:
-    def cancel_launch() -> None:
-        task = asyncio.current_task()
-        assert task is not None
-        task.cancel()
+@pytest.mark.parametrize(
+    "unprintable", [Unprintable(), UnprintableRoleError()], ids=["foreign", "own"]
+)
+def test_an_exception_without_a_text_does_not_keep_the_services_of_the_lot_from_stopping(
+    flavour: Flavour, unprintable: Exception
+) -> None:
+    name = type(unprintable).__name__
+    journal = Journal()
+    module = bundled()
+    flavour.service(module, journal, "earlier")
+    flavour.service(module, journal, "later", on_stop=fail(unprintable))
+    flavour.task(module, journal, "t", work=lambda _: fail(unprintable)())
 
+    error = launch(RoleAppMain(module), ":all-roles").raised(RoleAppError)
+
+    assert str(error) == f"the service :all-roles failed to stop: service :later: {name}"
+    assert journal.events == ["start earlier()", "start later()", "stop later", "stop earlier"]
+
+    task = launch(RoleAppMain(module), ":all-tasks").raised(RoleAppError)
+    assert str(task) == f"the task :all-tasks failed: task :t: {name}"
+
+
+def test_a_cancellation_is_delivered_between_two_roles_of_the_lot_that_never_wait() -> None:
     journal = Journal()
     module = bundled()
     SYNC.task(module, journal, "t1", work=lambda _: cancel_launch())

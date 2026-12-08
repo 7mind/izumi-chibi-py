@@ -151,6 +151,10 @@ class AllRoles(Bundled, RoleService):
     ``:all-roles`` starts every service of the application, in the order of their declaration,
     each with the arguments of this role, and stops them in reverse. A service that the command
     line names as well runs twice.
+
+    Once it has begun it starts all of them: a request to stop the application, by a signal or
+    through the `ShutdownInitiator`, that arrives while they start takes effect when they have
+    started. A cancellation of the launch does end the start: the services that run are stopped.
     """
 
     descriptor = ALL_ROLES_DESCRIPTOR

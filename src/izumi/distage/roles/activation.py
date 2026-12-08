@@ -30,11 +30,27 @@ def _axis_named(name: str, axes: Sequence[type[Axis]]) -> type[Axis]:
     raise RoleAppError(f"unknown axis {quote(name)}; the application has {format_axes(axes)}")
 
 
+def _choice_named(name: str, axis: type[Axis]) -> Axis:
+    found = [choice for choice in axis if choice.choice_name.lower() == name.lower()]
+    if len(found) == 1:
+        return found[0]
+    if found:
+        raise RoleAppError(
+            f"ambiguous choice {quote(name)} of the axis {quote(axis.axis_name())}: "
+            f"{len(found)} of its choices have that name when it is written in lower case"
+        )
+    raise RoleAppError(
+        f"unknown choice {quote(name)} of the axis {quote(axis.axis_name())} "
+        f"(choices: {_choice_names(axis)})"
+    )
+
+
 def parse_choices(values: Sequence[str], axes: Sequence[type[Axis]]) -> tuple[Axis, ...]:
     """
     Turn texts of the form ``axis:choice`` into choices of the given axes, each choice once, in
     the order of the texts. The axis is matched by `Axis.axis_name` and the choice by
-    `Axis.choice_name`, both compared in lower case.
+    `Axis.choice_name`. Both are compared in lower case on both sides, so an axis that overrides
+    them with names in mixed case is matched whatever the case of the text.
 
     Raises `RoleAppError` for a text of another form, an unknown axis, an unknown choice, and
     for two different choices of one axis.
@@ -48,12 +64,7 @@ def parse_choices(values: Sequence[str], axes: Sequence[type[Axis]]) -> tuple[Ax
                 "the syntax is axisName:axisChoice, as in repo:prod"
             )
         axis = _axis_named(axis_name.lower(), axes)
-        choice = next((c for c in axis if c.choice_name == choice_name.lower()), None)
-        if choice is None:
-            raise RoleAppError(
-                f"unknown choice {quote(choice_name)} of the axis {quote(axis.axis_name())} "
-                f"(choices: {_choice_names(axis)})"
-            )
+        choice = _choice_named(choice_name, axis)
         given = chosen.setdefault(axis, [])
         if choice not in given:
             given.append(choice)

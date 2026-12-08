@@ -6,6 +6,7 @@ inside through the `ShutdownInitiator`.
 import asyncio
 import threading
 import typing
+from collections.abc import Iterator
 
 import pytest
 
@@ -22,6 +23,7 @@ from izumi.distage.roles import (
     Stop,
 )
 from tests.roles.support import (
+    ASYNC,
     SYNC,
     Background,
     Flavour,
@@ -29,6 +31,7 @@ from tests.roles.support import (
     Journal,
     SyncService,
     SyncTask,
+    cancel_launch,
     depending,
     descriptor,
     fail,
@@ -37,14 +40,8 @@ from tests.roles.support import (
     observed,
     reached,
     s,
+    untyped,
 )
-
-
-def cancel_launch() -> None:
-    """Cancel the task that runs the launch, from a role."""
-    task = asyncio.current_task()
-    assert task is not None
-    task.cancel()
 
 
 class Blocked:
@@ -206,37 +203,93 @@ def test_a_cause_without_services_is_what_the_launch_fails_with(flavour: Flavour
     assert journal.events == ["open r", "task t()", "task next()", "task last()", "close r"]
 
 
-def test_a_cause_that_is_no_exception_continues_as_what_it_is(flavour: Flavour) -> None:
+def test_a_cause_that_is_no_exception_is_refused_at_the_call() -> None:
     journal = Journal()
-    halt = Halt("stop the program")
+    refusals: list[str] = []
+    interruptions = [Halt("stop"), KeyboardInterrupt(), SystemExit(3), asyncio.CancelledError()]
 
     def asking(shutdown: ShutdownInitiator) -> RoleService:
-        return flavour.new_service(
-            journal,
-            "s",
-            on_start=lambda: shutdown.initiate(halt),
-            on_stop=fail(RuntimeError("stuck")),
-        )
+        def ask() -> None:
+            for interruption in interruptions:
+                with pytest.raises(TypeError) as raised:
+                    shutdown.initiate(untyped(interruption))
+                refusals.append(str(raised.value))
+            # a call that was refused is not the first call
+            shutdown.initiate()
+
+        return SyncService(journal, "s", ask, None)
 
     module = ModuleDef()
     tag = RoleTag(descriptor("s"), RoleKind.SERVICE)
     module.make(RoleService).named("s").annotated(tag).using().func(asking)
-    flavour.resource(module, journal, "r")
-    flavour.service(module, journal, "other", s("r"))
 
-    result = launch(RoleAppMain(module), ":other", ":s", wait=True)
+    must_launch(RoleAppMain(module), ":s", wait=True)
 
-    assert result.error is halt
-    assert journal.events == [
-        "open r",
-        "start other()",
-        "start s()",
-        "stop s",
-        "stop other",
-        "close r",
+    assert journal.events == ["start s()", "stop s"]
+    assert refusals == [
+        f"the cause of a shutdown is an Exception, not {name}: "
+        "what interrupts a program is raised, not given as a cause"
+        for name in ("Halt", "KeyboardInterrupt", "SystemExit", "CancelledError")
     ]
-    # what failed besides is not lost
-    assert halt.__notes__ == ["failed as well: the service :s failed to stop: RuntimeError: stuck"]
+
+
+def test_a_cause_given_while_the_application_is_stopped_still_fails_the_launch(
+    flavour: Flavour,
+) -> None:
+    # by what stops a service
+    journal = Journal()
+    late = ValueError("could not flush")
+
+    def flushing(shutdown: ShutdownInitiator) -> RoleService:
+        return flavour.new_service(journal, "s", on_stop=lambda: shutdown.initiate(late))
+
+    module = ModuleDef()
+    tag = RoleTag(descriptor("s"), RoleKind.SERVICE)
+    module.make(RoleService).named("s").annotated(tag).using().func(flushing)
+    flavour.service(module, journal, "other")
+
+    result = launch(RoleAppMain(module), ":other", ":s")
+
+    assert result.error is late
+    assert journal.events == ["start other()", "start s()", "stop s", "stop other"]
+
+    # by what releases a resource
+    journal.reset()
+    lost = ValueError("could not close")
+
+    def resource(shutdown: ShutdownInitiator) -> Iterator[str]:
+        yield "r"
+        shutdown.initiate(lost)
+
+    module = ModuleDef()
+    module.make(str).named("r").using().from_resource(Lifecycle.from_generator(resource))
+    flavour.task(module, journal, "t", s("r"))
+
+    assert launch(RoleAppMain(module), ":t").error is lost
+    assert journal.events == ["task t()"]
+
+
+def test_a_cause_and_a_task_that_fails_are_raised_together(flavour: Flavour) -> None:
+    journal = Journal()
+    gave_up, boom = ValueError("gave up"), KeyError("boom")
+
+    def asking(shutdown: ShutdownInitiator) -> RoleTask:
+        def work(_: cli.EntrypointArgs) -> None:
+            shutdown.initiate(gave_up)
+            raise boom
+
+        return flavour.new_task(journal, "t", work)
+
+    module = ModuleDef()
+    tag = RoleTag(descriptor("t"), RoleKind.TASK)
+    module.make(RoleTask).named("t").annotated(tag).using().func(asking)
+
+    failures = launch(RoleAppMain(module), ":t").raised(RoleAppFailures)
+
+    # the cause comes first: it is why the application was to end
+    cause, task = failures.exceptions
+    assert cause is gave_up
+    assert str(task) == "the task :t failed: KeyError: 'boom'"
 
 
 def test_a_cause_is_raised_together_with_what_else_failed() -> None:
@@ -397,6 +450,76 @@ def test_a_cancellation_between_two_roles_that_never_wait_is_delivered_before_th
 
     observed(two_services)
     assert journal.events == ["open r", "start s1()", "stop s1", "close r"]
+
+
+def test_a_cancellation_that_is_pending_when_the_roles_have_started_arrives_before_the_stops() -> (
+    None
+):
+    journal = Journal()
+
+    class Cancelling(RoleService):
+        """Its start asks for the cancellation of the launch; what stops it takes its time."""
+
+        @typing.override
+        def start(self, args: cli.EntrypointArgs) -> Stop:
+            journal.add("start cancelling")
+            cancel_launch()
+            return self.stop
+
+        async def stop(self) -> None:
+            journal.add("stopping")
+            await asyncio.sleep(0)
+            journal.add("stopped")
+
+    module = ModuleDef()
+    ASYNC.resource(module, journal, "r")
+    tag = RoleTag(descriptor("cancelling"), RoleKind.SERVICE)
+    module.make(RoleService).named("cancelling").annotated(tag).using().functoid(
+        Functoid.pure(Cancelling()).add_dependency(s("r"))
+    )
+
+    async def scenario() -> None:
+        # with nothing to wait for, only the launcher can let the cancellation arrive
+        running = Background(RoleAppMain(module), ":cancelling", exit_immediately=True)
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+
+    observed(scenario)
+    # the stop and the release ran to their ends: the cancellation did not land in them
+    assert journal.events == ["open r", "start cancelling", "stopping", "stopped", "close r"]
+
+
+def test_a_cancellation_that_is_pending_after_the_last_task_arrives_before_the_release() -> None:
+    journal = Journal()
+    module = ModuleDef()
+    ASYNC.resource(module, journal, "r")
+    SYNC.task(module, journal, "t", s("r"), work=lambda _: cancel_launch())
+
+    async def scenario() -> None:
+        running = Background(RoleAppMain(module), ":t")
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+
+    observed(scenario)
+    assert journal.events == ["open r", "task t()", "close r"]
+
+
+def test_a_cancellation_that_is_pending_when_a_start_fails_arrives_before_the_stops() -> None:
+    journal = Journal()
+
+    def cancel_and_fail() -> None:
+        cancel_launch()
+        raise ValueError("boom")
+
+    module = ModuleDef()
+    ASYNC.service(module, journal, "first", on_stop=lambda: journal.add("first has stopped"))
+    SYNC.service(module, journal, "bad", on_start=cancel_and_fail)
+
+    async def scenario() -> None:
+        running = Background(RoleAppMain(module), ":first", ":bad")
+        # the cancellation continues; the failure of the start is its note
+        assert isinstance(await running.outcome(), asyncio.CancelledError)
+
+    observed(scenario)
+    assert journal.events == ["start first()", "start bad()", "stop first", "first has stopped"]
 
 
 def test_a_launch_cancelled_while_a_service_starts_stops_those_that_run(flavour: Flavour) -> None:

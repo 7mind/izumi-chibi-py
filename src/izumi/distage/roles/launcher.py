@@ -40,7 +40,7 @@ from izumi.distage.roles.bundled import (
     task_entry,
 )
 from izumi.distage.roles.check import parse_exclusions, select_roles
-from izumi.distage.roles.errors import Failures, RoleAppError
+from izumi.distage.roles.errors import Failures, RoleAppError, failure_text
 from izumi.distage.roles.info import (
     ActivationInfo,
     AppInfo,
@@ -305,14 +305,32 @@ class _Launch:
             await self._roles(locator, failures)
         except BaseException as failure:
             failures.add(failure)
-        # The cancellation that ended the roles, if one did, was delivered by now, so it does not
-        # interrupt the release. A second one is delivered to whatever is awaited then.
+        # A cancellation that ended the roles was delivered by now, and one that is pending is
+        # delivered next, so neither interrupts the release. One that is requested later is
+        # delivered to whatever is awaited then.
+        await self._deliver_pending(failures)
         try:
             await locator.aclose()
         except BaseException as failure:
             failures.add(failure)
         _log.info("Application finished")
+        # read last: a cause that is given while the application is stopped counts as well
+        cause = prepared.shutdown.end()
+        if cause is not None:
+            failures.add_cause(cause)
         failures.raise_if_any()
+
+    async def _deliver_pending(self, failures: Failures) -> None:
+        """
+        Let the event loop run once before stopping or releasing begins, as
+        `Injector.produce_async` does before it hands over its locator. A cancellation that a
+        role requested without waiting afterwards is delivered here, and not to the first stop or
+        release that waits.
+        """
+        try:
+            await asyncio.sleep(0)
+        except BaseException as interruption:
+            failures.add(interruption)
 
     async def _roles(self, locator: Locator, failures: Failures) -> None:
         """
@@ -343,7 +361,6 @@ class _Launch:
             _log.info("Task finished", extra={"task": entry.id})
         if not services:
             _log.info("No services to run, exiting...")
-            self._add_cause(failures)
             return
 
         _log.info("Going to run services", extra={"services": len(services)})
@@ -352,16 +369,11 @@ class _Launch:
             await self._serve(services, running)
         except BaseException as failure:
             failures.add(failure)
-        # As for the release: a cancellation that ended the wait was delivered by now.
+        # As for the release: a cancellation that ended the wait was delivered by now, and one
+        # that is pending is delivered next.
+        await self._deliver_pending(failures)
         _log.info("Going to shut down...")
-        self._add_cause(failures)
         await self._stop(running, failures)
-
-    def _add_cause(self, failures: Failures) -> None:
-        """Make the cause that the `ShutdownInitiator` was given, if any, a failure."""
-        cause = self.prepared.shutdown.cause
-        if cause is not None:
-            failures.add(cause)
 
     async def _checkpoint(self) -> None:
         """
@@ -601,7 +613,7 @@ class RoleAppMain:
                 else:
                     await launch.run()
             finally:
-                prepared.shutdown.ignore()
+                prepared.shutdown.end()
 
     async def run_async(
         self,
@@ -652,16 +664,20 @@ class RoleAppMain:
         - a service fails to stop: ``RoleAppError("the service :name failed to stop: ...")``, for
           every such service;
         - a release fails: the `ReleaseError` of the locator;
-        - `ShutdownInitiator.initiate` was given a cause: the cause.
+        - `ShutdownInitiator.initiate` was given a cause, at any time before the launch ended:
+          the cause.
 
         One failure is raised as it is; several failures of one launch are raised together as
-        `RoleAppFailures`.
+        `RoleAppFailures`, the cause of a shutdown first.
 
         A cancellation of the task that runs the launch starts no further role, stops what runs,
         releases, and continues as `asyncio.CancelledError`; so does any other exception that is
-        not an `Exception`, with a note for every failure that happened besides. Stopping and
-        releasing are not shielded: a second cancellation is delivered to whatever is awaited
-        then, the remaining services are still stopped and the remaining releases still run.
+        not an `Exception`, with a note for every failure that happened besides. The event loop
+        runs once more before the stopping and before the releasing begin, so that a cancellation
+        that a role requested without waiting is delivered before them. Stopping and releasing
+        are not shielded: a cancellation that is requested later is delivered to whatever is
+        awaited then, the remaining services are still stopped and the remaining releases still
+        run.
         """
         config = _RunConfig(
             stdout=sys.stdout if stdout is None else stdout,
@@ -703,8 +719,8 @@ class RoleAppMain:
         cancels the launch: while the launch waits that is the request to stop, and earlier it
         ends the program as `KeyboardInterrupt`, after what was started was stopped and released.
 
-        Returns when the launch succeeded. When it failed, prints the error to the standard error
-        and raises ``SystemExit(1)``.
+        Returns when the launch succeeded. When it failed, whatever the failure, prints the error
+        to the standard error and raises ``SystemExit(1)``.
         """
         config = _RunConfig(
             stdout=sys.stdout, stderr=sys.stderr, exit_immediately=False, signals=True
@@ -712,7 +728,7 @@ class RoleAppMain:
         try:
             asyncio.run(self._launch(sys.argv[1:] if argv is None else argv, config))
         except Exception as error:
-            print(error, file=sys.stderr)
+            print(failure_text(error), file=sys.stderr)
             raise SystemExit(_FAILURE_STATUS) from error
 
     # ---- checking ----

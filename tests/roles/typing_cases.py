@@ -107,7 +107,10 @@ def declarations(output: RoleOutput, shutdown: ShutdownInitiator) -> Module:
     colors: bool = output.colors
     shutdown.initiate()
     shutdown.initiate(ValueError("the listener died"))
-    shutdown.initiate(KeyboardInterrupt() if colors else None)
+    # mypy: Argument 1 to "initiate" of "ShutdownInitiator" has incompatible type
+    # "KeyboardInterrupt"; expected "Exception | None"
+    # shutdown.initiate(KeyboardInterrupt())
+    print(colors)
     return module.freeze()
 
 

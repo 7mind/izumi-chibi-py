@@ -104,7 +104,8 @@ class RoleOutput:
     """
     Where the roles of an application print what they are asked for, such as the text of
     ``:help``: the standard output of a program. The launcher makes it available as a component;
-    its own log goes elsewhere. `colors` says that the stream is a terminal that shows colors.
+    its own log goes elsewhere. `colors` says that the stream shows colors: it is a terminal, the
+    variable ``NO_COLOR`` is unset or empty, and ``TERM`` is not ``dumb``.
     """
 
     stream: TextIO

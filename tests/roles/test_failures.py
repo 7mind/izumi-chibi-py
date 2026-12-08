@@ -3,6 +3,8 @@ What a launch does when something fails: every row of the table of failures, wit
 with asynchronous ones, and the order of the stops and the releases.
 """
 
+import pytest
+
 from izumi.distage import (
     DIKey,
     Functoid,
@@ -24,6 +26,8 @@ from tests.roles.support import (
     Flavour,
     Journal,
     NothingToStop,
+    Unprintable,
+    UnprintableRoleError,
     depending,
     descriptor,
     fail,
@@ -259,3 +263,56 @@ def test_a_release_that_fails_does_not_keep_the_others_from_running(flavour: Fla
     stop, release = failures.exceptions
     assert str(stop) == "the service :s failed to stop: ValueError: stuck"
     assert isinstance(release, ReleaseError)
+
+
+@pytest.mark.parametrize(
+    "unprintable", [Unprintable(), UnprintableRoleError()], ids=["foreign", "own"]
+)
+def test_an_exception_without_a_text_does_not_keep_the_other_services_from_stopping(
+    flavour: Flavour, unprintable: Exception
+) -> None:
+    journal = Journal()
+    module = ModuleDef()
+    flavour.resource(module, journal, "r")
+    flavour.service(module, journal, "earlier", s("r"))
+    flavour.service(module, journal, "later", on_stop=fail(unprintable))
+
+    result = launch(RoleAppMain(module), ":earlier", ":later")
+
+    # the failure is reported by the type of what was raised
+    error = result.raised(RoleAppError)
+    assert type(error) is RoleAppError and error.__cause__ is unprintable
+    assert str(error) == f"the service :later failed to stop: {type(unprintable).__name__}"
+    assert journal.events == [
+        "open r",
+        "start earlier()",
+        "start later()",
+        "stop later",
+        "stop earlier",
+        "close r",
+    ]
+    assert f"Role failed to stop role=later error={type(unprintable).__name__}\n" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "unprintable", [Unprintable(), UnprintableRoleError()], ids=["foreign", "own"]
+)
+def test_an_exception_without_a_text_is_reported_wherever_a_role_raises_it(
+    flavour: Flavour, unprintable: Exception
+) -> None:
+    name = type(unprintable).__name__
+    journal = Journal()
+    module = ModuleDef()
+    flavour.resource(module, journal, "r")
+    flavour.task(module, journal, "t", s("r"), work=lambda _: fail(unprintable)())
+    flavour.service(module, journal, "s", s("r"))
+    flavour.service(module, journal, "bad", on_start=fail(unprintable))
+
+    task = launch(RoleAppMain(module), ":t").raised(RoleAppError)
+    assert str(task) == f"the task :t failed: {name}"
+    start = launch(RoleAppMain(module), ":s", ":bad").raised(RoleAppError)
+    assert str(start) == f"the service :bad failed to start: {name}"
+    assert journal.events == [
+        *("open r", "task t()", "close r"),
+        *("open r", "start s()", "start bad()", "stop s", "close r"),
+    ]

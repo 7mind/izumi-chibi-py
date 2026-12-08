@@ -43,6 +43,7 @@ from tests.roles.support import (
     SYNC,
     Flavour,
     Journal,
+    Region,
     Repo,
     SyncService,
     SyncTask,
@@ -469,6 +470,65 @@ def test_a_choice_that_cannot_be_understood_is_refused() -> None:
         ["-u", "repo:prod", ":t"],
         'unknown axis "repo": the application has no axes',
     )
+
+
+def region_app(journal: Journal) -> RoleAppMain:
+    module = ModuleDef()
+    module.make(str).named("region").tagged(Region.EuWest).using().value("eu")
+    module.make(str).named("region").tagged(Region.UsEast).using().value("us")
+
+    def show(region: str) -> RoleTask:
+        return SyncTask(journal, region, None)
+
+    tag = RoleTag(RoleDescriptor("show"), RoleKind.TASK)
+    module.make(RoleTask).named("show").annotated(tag).using().functoid(
+        Functoid.of(show).annotate_arg("region", "region")
+    )
+    return RoleAppMain(module)
+
+
+def test_axes_and_choices_in_mixed_case_are_matched_whatever_the_case_on_either_side() -> None:
+    journal = Journal()
+    app = region_app(journal)
+
+    for choice in ("dataregion:euwest", "DATAREGION:EUWEST", "DataRegion:EuWest"):
+        must_launch(app, "-u", choice, ":show")
+    must_launch(app, "-u", "dataRegion:useast", ":show")
+
+    assert journal.events == ["task eu()", "task eu()", "task eu()", "task us()"]
+    refused(
+        app,
+        ["-u", "dataregion:euwest", "-u", "DataRegion:USEAST", ":show"],
+        "conflicting choices, one choice can be activated on each axis: DataRegion: EuWest, UsEast",
+    )
+    refused(
+        app,
+        ["-u", "dataregion:apsouth", ":show"],
+        'unknown choice "apsouth" of the axis "DataRegion" (choices: EuWest, UsEast)',
+    )
+    refused(app, ["-u", "region:euwest", ":show"], 'unknown axis "region"; the application has')
+
+
+def test_two_choices_that_differ_only_in_case_cannot_be_chosen_from_the_command_line() -> None:
+    class Shade(Axis):
+        Dark = enum.auto()
+        Light = enum.auto()
+
+        @property
+        def choice_name(self) -> str:
+            return "GREY" if self is Shade.Dark else "grey"
+
+    journal = Journal()
+    module = ModuleDef()
+    SYNC.task(module, journal, "t")
+    module.make(int).tagged(Shade.Dark).using().value(1)
+
+    refused(
+        RoleAppMain(module),
+        ["-u", "shade:grey", ":t"],
+        'ambiguous choice "grey" of the axis "shade": 2 of its choices have that name',
+    )
+    assert journal.events == []
 
 
 def test_two_axes_that_differ_only_in_case_cannot_be_chosen_from_the_command_line() -> None:

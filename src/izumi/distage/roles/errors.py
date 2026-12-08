@@ -35,9 +35,16 @@ class RoleAppFailures(ExceptionGroup[Exception], RoleAppError):
 def failure_text(error: Exception) -> str:
     """
     Render a failure for the message of another one: the text of an error of this library, which
-    is a sentence already, and otherwise the type of the exception with its text.
+    is a sentence already, and otherwise the type of the exception with its text. This cannot
+    fail: an exception whose text cannot be built is rendered by its type alone, so that
+    reporting a failure never stops what stops the services.
     """
-    return str(error) if isinstance(error, DistageError) else error_text(error)
+    if not isinstance(error, DistageError):
+        return error_text(error)
+    try:
+        return str(error)
+    except Exception:
+        return type(error).__name__
 
 
 @dataclass(slots=True, eq=False)
@@ -69,6 +76,13 @@ class Failures:
             self.interruption = failure
         else:
             annotate(self.interruption, f"interrupted again: {error_text(failure)}")
+
+    def add_cause(self, cause: Exception) -> None:
+        """
+        Record the cause that the application gave for its end. It comes before the failures
+        that the end brought with it.
+        """
+        self.errors.insert(0, cause)
 
     def __bool__(self) -> bool:
         return bool(self.errors) or self.interruption is not None

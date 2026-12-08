@@ -20,6 +20,7 @@ from izumi.distage.roles.bundled import AllRoles
 from tests.roles.support import (
     SYNC,
     Journal,
+    Region,
     Repo,
     SyncTask,
     World,
@@ -225,3 +226,20 @@ def test_the_default_activation_and_the_required_roles_play_no_part_in_a_check()
 
     assert restricted.check().failures == app.check().failures
     assert len(restricted.check().failures) == 1
+
+
+def test_exclusions_match_axes_and_choices_whatever_the_case_on_either_side() -> None:
+    # an application that has no storage in one of its regions
+    journal = Journal()
+    module = ModuleDef()
+    module.make(str).named("storage").tagged(Region.EuWest).using().value("eu")
+    SYNC.task(module, journal, "t", s("storage"))
+    app = RoleAppMain(module)
+
+    (failure,) = app.check().failures
+    assert failure.under == Activation(Region.UsEast)
+    for spelling in ("dataregion:useast", "DATAREGION:USEAST", "DataRegion:UsEast"):
+        assert app.check(exclude_activations=spelling).ok, spelling
+    assert not app.check(exclude_activations="dataregion:euwest").ok
+    with pytest.raises(DefinitionError, match='unknown choice "apsouth" of the axis "DataRegion"'):
+        app.check(exclude_activations="dataregion:apsouth")

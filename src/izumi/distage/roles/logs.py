@@ -99,20 +99,61 @@ def _level(record: logging.LogRecord) -> str:
     return dict(_LEVEL_NAMES).get(record.levelno, record.levelname)
 
 
+def _safe_repr(value: object) -> str:
+    """The `repr` of a value, or its type where it has none. This cannot fail."""
+    try:
+        return repr(value)
+    except Exception:
+        return f"<{type(value).__name__}>"
+
+
+def _safe_str(value: object) -> str:
+    """The `str` of a value, or what `_safe_repr` gives where it has none. This cannot fail."""
+    try:
+        return str(value)
+    except Exception:
+        return _safe_repr(value)
+
+
+def _message(record: logging.LogRecord) -> str:
+    """The message of a record; as it was given, with its arguments, if they do not fit."""
+    try:
+        return record.getMessage()
+    except Exception:
+        return f"{_safe_repr(record.msg)} % {_safe_repr(record.args)}"
+
+
 def _extra(record: logging.LogRecord) -> dict[str, object]:
     """The extra fields of a record: what the caller gave with ``extra=``."""
-    return {name: value for name, value in vars(record).items() if name not in _RECORD_ATTRIBUTES}
+    return {
+        _safe_str(name): value
+        for name, value in vars(record).items()
+        if name not in _RECORD_ATTRIBUTES
+    }
 
 
 def _text_value(value: object) -> str:
     """Render the value of an extra field for the text format: quoted unless it is one word."""
     if isinstance(value, list | tuple):
         items = typing.cast(Sequence[object], value)
-        text = "[" + ", ".join(str(item) for item in items) + "]"
+        text = "[" + ", ".join(_safe_str(item) for item in items) + "]"
     else:
-        text = str(value)
+        text = _safe_str(value)
     plain = text != "" and not any(ch.isspace() or ch in '"=' for ch in text)
     return text if plain else quote(text)
+
+
+def _json_value(value: object) -> str:
+    """
+    The JSON text of a value. An object inside it that JSON has no form for is written as its
+    `repr`; a value that the encoder refuses all the same, as it does a float that is not finite,
+    a key that is no text and a structure that contains itself, is written as the `repr` of the
+    whole value. This cannot fail.
+    """
+    try:
+        return json.dumps(value, allow_nan=False, default=_safe_repr)
+    except Exception:
+        return json.dumps(_safe_repr(value))
 
 
 class _Formatter(logging.Formatter):
@@ -129,12 +170,14 @@ class _Formatter(logging.Formatter):
 class TextFormatter(_Formatter):
     """
     One line per record: the time, the level, the logger, a colon, the message, and the extra
-    fields as ``name=value``. A traceback follows on lines of its own.
+    fields as ``name=value``. A traceback follows on lines of its own. A message whose arguments
+    do not fit it and a value that cannot be rendered are written as they can be: formatting a
+    record does not fail.
     """
 
     def format(self, record: logging.LogRecord) -> str:
         """Render the record."""
-        line = f"{_time(record)} {_level(record)} {record.name}: {record.getMessage()}"
+        line = f"{_time(record)} {_level(record)} {_safe_str(record.name)}: {_message(record)}"
         for name, value in _extra(record).items():
             line += f" {name}={_text_value(value)}"
         trace = self._trace(record)
@@ -145,24 +188,26 @@ class JsonFormatter(_Formatter):
     """
     One JSON object per line: ``time``, ``level``, ``logger`` and ``message``, then the extra
     fields of the record, and ``exception`` with the traceback if the record carries one. An
-    extra field with one of these names is left out. A value that JSON cannot express is written
-    as its ``str``.
+    extra field with one of these names is left out.
+
+    A line is always valid JSON, in ASCII: what JSON cannot express is written as the `repr` of
+    the value, see `_json_value`, and formatting a record does not fail.
     """
 
     def format(self, record: logging.LogRecord) -> str:
         """Render the record."""
-        entry: dict[str, object] = {
-            _FIELD_TIME: _time(record),
-            _FIELD_LEVEL: _level(record),
-            _FIELD_LOGGER: record.name,
-            _FIELD_MESSAGE: record.getMessage(),
+        entry: dict[str, str] = {
+            _FIELD_TIME: json.dumps(_time(record)),
+            _FIELD_LEVEL: json.dumps(_level(record)),
+            _FIELD_LOGGER: json.dumps(_safe_str(record.name)),
+            _FIELD_MESSAGE: json.dumps(_message(record)),
         }
         for name, value in _extra(record).items():
-            entry.setdefault(name, value)
+            entry.setdefault(name, _json_value(value))
         trace = self._trace(record)
         if trace is not None:
-            entry[_FIELD_EXCEPTION] = trace
-        return json.dumps(entry, default=str, ensure_ascii=False)
+            entry[_FIELD_EXCEPTION] = json.dumps(trace)
+        return "{" + ", ".join(f"{json.dumps(name)}: {text}" for name, text in entry.items()) + "}"
 
 
 def _formatter(format: LogFormat) -> logging.Formatter:
