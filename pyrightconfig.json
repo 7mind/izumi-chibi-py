@@ -1,8 +1,7 @@
 {
-  "include": ["src/izumi/"],
+  "include": ["src/izumi/", "tests/**/typing_cases.py"],
 
   "exclude": [
-    "tests/",
     "**/__pycache__",
     "**/.*",
     "build",
