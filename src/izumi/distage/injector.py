@@ -1,14 +1,19 @@
-"""The injector: the entry point to planning and verification."""
+"""The injector: the entry point to planning, verification and provisioning."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import typing
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from typing import Any, overload
 
 from izumi.distage import _planner
+from izumi.distage._provision import execute
 from izumi.distage._solver import DEFAULT_BUDGET
 from izumi.distage.axis import Axis
+from izumi.distage.errors import DistageError
+from izumi.distage.functoid import Functoid
 from izumi.distage.keys import DIKey, key_of
-from izumi.distage.locator import Locator
+from izumi.distage.locator import Locator, call_in, complete
 from izumi.distage.plan import Plan
 from izumi.distage.planner_input import PlannerInput
 from izumi.distage.verify import Report, verify
@@ -16,7 +21,7 @@ from izumi.distage.verify import Report, verify
 
 class Injector:
     """
-    Makes plans from modules and verifies modules.
+    Makes plans from modules, verifies modules and executes plans.
 
     An injector is immutable and may be used from several threads at once. With a parent locator,
     a key that a module does not bind is taken from the parent, and a key that neither has is a
@@ -101,3 +106,83 @@ class Injector:
             DEFAULT_BUDGET if budget is None else budget,
             allow_unused,
         )
+
+    def produce(self, plan: Plan) -> Locator:
+        """
+        Execute a plan: run the provider of every step, in order and on the calling thread, and
+        return a locator with the components. Every call makes its own components; the plan can be
+        produced again. Close the locator when the components are no longer used.
+
+        The keys that the plan imports must be in the parent locator of the injector.
+
+        Raises, before anything is acquired: `DistageError` for a plan that needs an event loop
+        (`Plan.is_async`; `produce_async` executes those), `LocatorClosedError` when the parent
+        locator is closed, and `ProvisioningError` when the parent lacks a key that the plan
+        imports.
+
+        When a provider raises an `Exception`, everything acquired so far is released, in the
+        reverse order of acquisition, and a `ProvisioningError` with the key and the binding is
+        raised from it; if releasing failed too, its `cleanup` holds the `ReleaseError`. An
+        interrupt continues unchanged after everything was released.
+        """
+        return complete(execute(plan, self._parent, {}, False))
+
+    async def produce_async(self, plan: Plan) -> Locator:
+        """
+        Execute a plan as `produce` does, awaiting the providers and resources that are
+        asynchronous. Steps run one after another. A cancellation of the task that awaits this
+        releases what was acquired and continues; one that is still pending after the last step
+        is delivered before the locator is returned, for which the event loop gets one turn.
+        Close the locator with `aclose` in the same event loop.
+        """
+        return await execute(plan, self._parent, {}, True)
+
+    def produce_run[R](self, input: PlannerInput, fn: Callable[..., R]) -> R:
+        """
+        Plan `input` with the parameters of `fn` added to its roots, produce the plan, call `fn`
+        with the components, close the locator and return what `fn` returned.
+
+        The parameters of `fn` mean what the parameters of a constructor mean (see
+        `Functoid.of`): a required parameter is a required root, an optional one receives its
+        component if the plan has one, and an unnamed `logging.Logger` that nothing binds is the
+        logger named after `fn`.
+
+        The locator is closed whatever happens. An exception of `fn` propagates; if closing fails
+        as well, the `ReleaseError` is raised from it, except that an interrupt continues as what
+        it is, with a note. Raises what `plan` and `produce` raise, and `DistageError` for a
+        function declared with ``async def``: `produce_run_async` awaits those.
+        """
+        consumer = Functoid.of(fn)
+        if consumer.is_async:
+            raise DistageError(
+                f"{consumer.name} is declared with `async def`: run it with produce_run_async()"
+            )
+        plan = _planner.plan_for(input, consumer, self._outside())
+        with self.produce(plan) as locator:
+            # through the functoid that was planned: the function is read once
+            return call_in(locator, consumer)
+
+    @overload
+    async def produce_run_async[R](
+        self, input: PlannerInput, fn: Callable[..., Coroutine[Any, Any, R]]
+    ) -> R: ...
+
+    @overload
+    async def produce_run_async[R](self, input: PlannerInput, fn: Callable[..., R]) -> R: ...
+
+    async def produce_run_async(self, input: PlannerInput, fn: Callable[..., object]) -> object:
+        """
+        Plan, produce, run and close as `produce_run` does, awaiting what is asynchronous: the
+        providers, the releases, and `fn` if it is declared with ``async def``.
+
+        A `StopIteration` that `fn` raises arrives as a `RuntimeError` raised from it, because it
+        cannot leave a coroutine (PEP 479); every other exception of `fn` propagates as it does
+        from `produce_run`.
+        """
+        consumer = Functoid.of(fn)
+        plan = _planner.plan_for(input, consumer, self._outside())
+        async with await self.produce_async(plan) as locator:
+            result = call_in(locator, consumer)
+            if consumer.is_async:
+                return await typing.cast(Awaitable[object], result)
+            return result
