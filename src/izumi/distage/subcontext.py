@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
+from typing import Any, overload
 
 from izumi.distage.errors import DistageError, SubcontextError
 from izumi.distage.functoid import CallableKind, callable_kind, callable_name
@@ -157,7 +158,13 @@ class Subcontext[T]:
         async with await self._run(may_await=True) as child:
             yield child.get(self._result)
 
-    async def produce_run_async[R](self, fn: Callable[[T], R] | Callable[[T], Awaitable[R]]) -> R:
+    @overload
+    async def produce_run_async[R](self, fn: Callable[[T], Coroutine[Any, Any, R]]) -> R: ...
+
+    @overload
+    async def produce_run_async[R](self, fn: Callable[[T], R]) -> R: ...
+
+    async def produce_run_async(self, fn: Callable[[T], object]) -> object:
         """
         Run the subcontext and call `fn` as `produce_run` does, awaiting what is asynchronous;
         the result of a function declared with ``async def`` is awaited.
@@ -165,5 +172,5 @@ class Subcontext[T]:
         async with self.produce_async() as value:
             result = fn(value)
             if callable_kind(fn) is CallableKind.COROUTINE:
-                return await typing.cast(Awaitable[R], result)
-            return typing.cast(R, result)
+                return await typing.cast(Awaitable[object], result)
+            return result

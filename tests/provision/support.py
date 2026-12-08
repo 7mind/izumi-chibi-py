@@ -24,11 +24,11 @@ from izumi.distage import (
     StandardAxis,
     Subcontext,
 )
+from izumi.distage.lifecycle import Acquired
 
 Repo = StandardAxis.Repo
 Mode = StandardAxis.Mode
 EMPTY = Activation.empty()
-
 
 # ---- the fixtures of Gore's tests ----
 
@@ -117,6 +117,19 @@ async def _suspended[R](value: R) -> R:
     return value
 
 
+async def _released_later[R](acquired: Acquired[R]) -> Acquired[R]:
+    """Make an acquisition and its release wait for the event loop."""
+    await asyncio.sleep(0)
+    release = acquired.release
+    assert release is not None
+
+    async def release_later() -> None:
+        await asyncio.sleep(0)
+        release()
+
+    return Acquired(acquired.value, None, release_later)
+
+
 class World(abc.ABC):
     """
     One of the two ways to execute plans: on the calling thread, or in an event loop. A test that
@@ -149,9 +162,12 @@ class World(abc.ABC):
 
     @abc.abstractmethod
     def resource(
-        self, acquire: Callable[[], str], release: Callable[[str], None], *deps: DIKey[object]
+        self, acquire: Callable[..., str], release: Callable[[str], None], *deps: DIKey[object]
     ) -> Lifecycle[str]:
-        """A resource that depends on the given keys."""
+        """
+        A resource: the parameters of `acquire` are injected, and it depends on the given keys
+        besides.
+        """
 
     def make(
         self,
@@ -213,7 +229,7 @@ class SyncWorld(World):
         return Functoid.of(fn)
 
     def resource(
-        self, acquire: Callable[[], str], release: Callable[[str], None], *deps: DIKey[object]
+        self, acquire: Callable[..., str], release: Callable[[str], None], *deps: DIKey[object]
     ) -> Lifecycle[str]:
         return depending(Lifecycle.make(acquire, release), *deps)
 
@@ -243,17 +259,10 @@ class AsyncWorld(World):
         return Functoid.of(fn).map_async(_suspended)
 
     def resource(
-        self, acquire: Callable[[], str], release: Callable[[str], None], *deps: DIKey[object]
+        self, acquire: Callable[..., str], release: Callable[[str], None], *deps: DIKey[object]
     ) -> Lifecycle[str]:
-        async def acquire_later() -> str:
-            await asyncio.sleep(0)
-            return acquire()
-
-        async def release_later(value: str) -> None:
-            await asyncio.sleep(0)
-            release(value)
-
-        return depending(Lifecycle.make(acquire_later, release_later), *deps)
+        made = Lifecycle.make(acquire, release)
+        return depending(Lifecycle(made.acquire.map_async(_released_later), True), *deps)
 
 
 def make_axis(name: str, choices: list[str]) -> type[Axis]:

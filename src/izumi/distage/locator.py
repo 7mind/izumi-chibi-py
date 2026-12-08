@@ -7,11 +7,10 @@ import logging
 import threading
 import typing
 import warnings
-import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from types import TracebackType
-from typing import Self
+from typing import Any, Self, overload
 
 from izumi.distage.errors import (
     DefinitionError,
@@ -125,17 +124,6 @@ async def _release(held: list[Held]) -> None:
         raise cleanup
 
 
-def _warn_if_unreleased(components: Components) -> None:
-    """What happens when a locator is garbage-collected: nothing is released, a warning says so."""
-    if components.held:
-        keys = ", ".join(str(held.key) for held in components.held)
-        warnings.warn(
-            f"a locator was never closed, what its components acquired is not released: {keys}",
-            ResourceWarning,
-            stacklevel=2,
-        )
-
-
 def _wanted[T](key: DIKey[T] | type[T], name: str | None) -> DIKey[T]:
     if isinstance(key, DIKey):
         if name is not None:
@@ -177,7 +165,7 @@ class Locator:
     `ResourceWarning` if it holds something to release.
     """
 
-    __slots__ = ("__weakref__", "_closed", "_closing", "_components", "_parent", "_plan")
+    __slots__ = ("_closed", "_closing", "_components", "_parent", "_plan")
 
     def __init__(self, plan: Plan, parent: Locator | None, components: Components) -> None:
         """
@@ -199,7 +187,21 @@ class Locator:
         self._components = components
         self._closed = False
         self._closing = threading.Lock()
-        weakref.finalize(self, _warn_if_unreleased, components)
+
+    def __del__(self) -> None:
+        try:
+            held = self._components.held
+        except AttributeError:
+            # the constructor did not finish, so the locator never held anything
+            return
+        if held:
+            keys = ", ".join(str(item.key) for item in held)
+            warnings.warn(
+                f"a locator was never closed, what its components acquired is not released: {keys}",
+                ResourceWarning,
+                stacklevel=2,
+                source=self,
+            )
 
     # ---- reading ----
 
@@ -313,14 +315,20 @@ class Locator:
             )
         return functoid.call(self._arguments(functoid))
 
-    async def run_async[R](self, fn: Callable[..., R] | Callable[..., Awaitable[R]]) -> R:
+    @overload
+    async def run_async[R](self, fn: Callable[..., Coroutine[Any, Any, R]]) -> R: ...
+
+    @overload
+    async def run_async[R](self, fn: Callable[..., R]) -> R: ...
+
+    async def run_async(self, fn: Callable[..., object]) -> object:
         """Call `fn` as `run` does, and await its result if it is declared with ``async def``."""
         self._open()
-        functoid: Functoid[object] = Functoid.of(typing.cast(Callable[..., object], fn))
+        functoid = Functoid.of(fn)
         result = functoid.call(self._arguments(functoid))
         if functoid.is_async:
-            return await typing.cast(Awaitable[R], result)
-        return typing.cast(R, result)
+            return await typing.cast(Awaitable[object], result)
+        return result
 
     # ---- releasing ----
 

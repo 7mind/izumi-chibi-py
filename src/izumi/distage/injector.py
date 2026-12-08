@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import typing
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
+from typing import Any, overload
 
 from izumi.distage import _planner
 from izumi.distage._provision import execute
@@ -159,14 +159,19 @@ class Injector:
         with self.produce(plan) as locator:
             return locator.run(fn)
 
+    @overload
     async def produce_run_async[R](
-        self, input: PlannerInput, fn: Callable[..., R] | Callable[..., Awaitable[R]]
-    ) -> R:
+        self, input: PlannerInput, fn: Callable[..., Coroutine[Any, Any, R]]
+    ) -> R: ...
+
+    @overload
+    async def produce_run_async[R](self, input: PlannerInput, fn: Callable[..., R]) -> R: ...
+
+    async def produce_run_async(self, input: PlannerInput, fn: Callable[..., object]) -> object:
         """
         Plan, produce, run and close as `produce_run` does, awaiting what is asynchronous: the
         providers, the releases, and `fn` if it is declared with ``async def``.
         """
-        consumer: Functoid[object] = Functoid.of(typing.cast(Callable[..., object], fn))
-        plan = _planner.plan_for(input, consumer, self._outside())
+        plan = _planner.plan_for(input, Functoid.of(fn), self._outside())
         async with await self.produce_async(plan) as locator:
             return await locator.run_async(fn)
