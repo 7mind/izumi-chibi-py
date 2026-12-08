@@ -92,15 +92,17 @@ class Factory[X]:
         out, and then receives its default, or `None`.
 
         Raises `FactoryArgumentError`, naming the parameters, for too many, unknown, repeated or
-        missing arguments, and `DistageError` when the constructor is declared with ``async def``:
-        `create_async` awaits those. An exception of the constructor propagates unchanged.
+        missing arguments, and, for arguments that fit, `DistageError` when the constructor is
+        declared with ``async def``: `create_async` awaits those. An exception of the constructor
+        propagates unchanged.
         """
+        arguments = self._arguments(args, kwargs)
         if self._functoid.is_async:
             raise DistageError(
                 f"{self._key}: {self._functoid.name} is declared with `async def`: "
                 "make the object with `await factory.create_async(...)`"
             )
-        return typing.cast(X, self._functoid.call(self._arguments(args, kwargs)))
+        return typing.cast(X, self._functoid.call(arguments))
 
     async def create_async(self, /, *args: object, **kwargs: object) -> X:
         """Make an ``X`` as `create` does, and await a constructor declared with ``async def``."""

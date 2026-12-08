@@ -270,3 +270,17 @@ def make_axis(name: str, choices: list[str]) -> type[Axis]:
     declare: Any = Axis
     axis: type[Axis] = declare(name, choices)
     return axis
+
+
+class BadMessage(Exception):
+    """An exception whose text cannot be built."""
+
+    def __str__(self) -> str:
+        raise ValueError("the message of this exception cannot be built")
+
+
+class NoNotes(Exception):
+    """An exception that takes no notes."""
+
+    def add_note(self, note: str) -> None:
+        raise TypeError(f"this exception takes no notes, not even {note!r}")

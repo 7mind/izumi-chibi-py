@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import gc
+import threading
 import warnings
 from collections.abc import AsyncIterator
 
@@ -29,9 +30,11 @@ from izumi.distage import (
 from izumi.distage.locator import Components
 from tests.provision.support import (
     EMPTY,
+    BadMessage,
     Halt,
     Journal,
     Logger,
+    NoNotes,
     SyncWorld,
     World,
     key,
@@ -526,3 +529,208 @@ def test_an_exception_of_the_function_that_runs_propagates_unchanged(world: Worl
     # running releases nothing
     assert journal.text() == "open a" and not locator.closed
     world.close(locator)
+
+
+# ---- diagnostics do not stop a release ----
+
+
+def test_a_release_failure_whose_text_cannot_be_built_does_not_stop_the_releases(
+    world: World,
+) -> None:
+    journal = Journal()
+    bad = BadMessage()
+    silent = NoNotes("takes no notes")
+
+    def failing(name: str, failure: Exception) -> Lifecycle[str]:
+        def release(value: str) -> None:
+            journal.add(f"close {value}")
+            raise failure
+
+        return world.resource(lambda: name, release)
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "earlier")
+    module.make(str).named("silent").using().from_resource(failing("silent", silent))
+    module.make(str).named("bad").using().from_resource(failing("bad", bad))
+    locator = world.make(module, EMPTY, s("earlier"), s("silent"), s("bad"))
+    journal.reset()
+    with pytest.raises(ReleaseError) as raised:
+        world.close(locator)
+    # the walk went on to the earlier resources
+    assert journal.text() == "close bad,close silent,close earlier"
+    assert raised.value.exceptions == (bad, silent)
+    # the text falls back to the type; a note that cannot be attached is given up
+    assert raised.value.message == (
+        "release of str@bad: BadMessage; release of str@silent: NoNotes: takes no notes"
+    )
+    assert bad.__notes__ == ["raised by the release of str@bad"]
+    assert not hasattr(silent, "__notes__")
+
+
+def test_an_interrupt_that_takes_no_notes_still_continues_after_a_failed_release() -> None:
+    class Stubborn(BaseException):
+        def add_note(self, note: str) -> None:
+            raise TypeError(f"this interrupt takes no notes, not even {note!r}")
+
+    journal = Journal()
+    stop = Stubborn()
+    world = SyncWorld()
+
+    def release(value: str) -> None:
+        journal.add(f"close {value}")
+        raise BadMessage
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "earlier")
+    module.make(str).named("bad").using().from_resource(world.resource(lambda: "bad", release))
+    plan = Injector().plan(PlannerInput([module]))
+    journal.reset()
+    with pytest.raises(Stubborn) as interrupted, Injector().produce(plan):
+        raise stop
+    assert interrupted.value is stop
+    assert journal.text() == "open earlier,close bad,close earlier"
+
+
+# ---- closing from several threads and tasks ----
+
+# How long a thread is given to do what it must not do before the test looks.
+GRACE = 0.2
+# How long a thread waits for the test before it gives up.
+PATIENCE = 30.0
+
+
+def test_a_second_close_from_another_thread_returns_when_the_releases_are_done() -> None:
+    journal = Journal()
+    world = SyncWorld()
+    started = threading.Event()
+    resume = threading.Event()
+
+    def release(value: str) -> None:
+        journal.add(f"closing {value}")
+        started.set()
+        assert resume.wait(PATIENCE)
+        journal.add(f"closed {value}")
+
+    base = ModuleDef()
+    world.bind_res(base, journal, "shared")
+    parent = world.make(base, EMPTY, s("shared"))
+    app = ModuleDef()
+    app.make(str).named("own").using().from_resource(
+        world.resource(lambda: "own", release, s("shared"))
+    )
+    child = world.make(app, EMPTY, s("own"), injector=Injector(parent))
+    journal.reset()
+
+    def child_then_parent() -> None:
+        assert started.wait(PATIENCE)
+        # the order that the documentation asks for: the child first
+        child.close()
+        parent.close()
+
+    first = threading.Thread(target=child.close)
+    second = threading.Thread(target=child_then_parent)
+    first.start()
+    second.start()
+    assert started.wait(PATIENCE)
+    second.join(GRACE)
+    # the child is still releasing: the second thread waits, and the parent is untouched
+    waiting = second.is_alive()
+    events_while_waiting = journal.text()
+    resume.set()
+    first.join(PATIENCE)
+    second.join(PATIENCE)
+    assert waiting and events_while_waiting == "closing own"
+    assert journal.text() == "closing own,closed own,close shared"
+
+
+def test_a_second_aclose_returns_at_once_while_the_first_is_in_progress() -> None:
+    journal = Journal()
+
+    async def scenario() -> None:
+        started = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def release(value: str) -> None:
+            journal.add(f"closing {value}")
+            started.set()
+            await resume.wait()
+            journal.add(f"closed {value}")
+
+        module = ModuleDef()
+        module.make(str).using().from_resource(Lifecycle.make(lambda: "a", release))
+        locator = await Injector().produce_async(Injector().plan(PlannerInput([module])))
+        first = asyncio.create_task(locator.aclose())
+        await started.wait()
+        # as contextlib.AsyncExitStack: the second caller finds nothing to release
+        await locator.aclose()
+        locator.close()
+        journal.add("second returned")
+        resume.set()
+        await first
+
+    asyncio.run(scenario())
+    assert journal.text() == "closing a,second returned,closed a"
+
+
+# ---- interruptions of releases ----
+
+
+def test_an_interrupt_from_a_release_has_the_exception_in_flight_as_its_context(
+    world: World,
+) -> None:
+    journal = Journal()
+    halt = Halt("halt")
+    boom = RuntimeError("boom")
+
+    def release(value: str) -> None:
+        journal.add(f"close {value}")
+        raise halt
+
+    module = ModuleDef()
+    world.bind_res(module, journal, "earlier")
+    module.make(str).named("halts").using().from_resource(world.resource(lambda: "h", release))
+    plan = Injector().plan(PlannerInput([module]))
+
+    async def scenario() -> None:
+        async with await Injector().produce_async(plan):
+            raise boom
+
+    with pytest.raises(Halt) as interrupted:
+        if isinstance(world, SyncWorld):
+            with Injector().produce(plan):
+                raise boom
+        else:
+            asyncio.run(scenario())
+    # an interruption of the program, not a failure of the release: it replaces what was in flight
+    assert interrupted.value is halt and halt.__context__ is boom
+    assert journal.text() == "open earlier,close h,close earlier"
+
+
+# ---- StopIteration ----
+
+
+def test_run_async_turns_a_stop_iteration_of_a_synchronous_function_into_a_runtime_error() -> None:
+    ended = StopIteration("ended")
+
+    def end(n: int) -> int:
+        ended.add_note(f"with {n}")
+        raise ended
+
+    module = ModuleDef()
+    module.make(int).using().value(1)
+    target = PlannerInput([module])
+
+    async def scenario() -> None:
+        # a coroutine cannot raise StopIteration (PEP 479): the interpreter converts it
+        async with await Injector().produce_async(Injector().plan(target)) as locator:
+            with pytest.raises(RuntimeError, match="coroutine raised StopIteration") as raised:
+                await locator.run_async(end)
+            assert raised.value.__cause__ is ended
+        with pytest.raises(RuntimeError, match="coroutine raised StopIteration"):
+            await Injector().produce_run_async(target, end)
+
+    asyncio.run(scenario())
+    # on the calling thread it arrives as it is
+    with pytest.raises(StopIteration) as unchanged:
+        Injector().produce_run(target, end)
+    assert unchanged.value is ended

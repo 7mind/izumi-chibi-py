@@ -167,7 +167,9 @@ class Subcontext[T]:
     async def produce_run_async(self, fn: Callable[[T], object]) -> object:
         """
         Run the subcontext and call `fn` as `produce_run` does, awaiting what is asynchronous;
-        the result of a function declared with ``async def`` is awaited.
+        the result of a function declared with ``async def`` is awaited. A `StopIteration` that
+        `fn` raises arrives as a `RuntimeError` raised from it, because it cannot leave a
+        coroutine (PEP 479).
         """
         async with self.produce_async() as value:
             result = fn(value)
