@@ -245,6 +245,9 @@ class Lifecycle(Generic[T_co]):
 
         A generator that does not yield, or that yields a second time, raises `DistageError` when
         the resource is acquired or released.
+
+        An async generator belongs to the event loop that acquired it: a loop that shuts down
+        closes its generators, so the resource must be released in the same loop.
         """
         functoid = Functoid.of_generator(fn)
         if callable_kind(fn) is CallableKind.ASYNC_GENERATOR:
