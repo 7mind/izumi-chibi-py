@@ -182,7 +182,9 @@ def _problems(bindings: tuple[Binding, ...]) -> list[str]:
     collected: dict[DIKey[object], Binding] = {}
     modified: dict[DIKey[object], Binding] = {}
     for binding in bindings:
-        problems.extend(_located(binding, problem) for problem in choices_problems(binding.tags))
+        # sorted, since a frozenset has no order that is the same in every process
+        tags = sorted(binding.tags, key=str)
+        problems.extend(_located(binding, problem) for problem in choices_problems(tags))
         match binding.kind:
             case BindingKind.MAKE:
                 single.setdefault(binding.key, binding)
