@@ -55,6 +55,16 @@ LOCATOR: Final = "src/izumi/distage/locator.py"
 FACTORY: Final = "src/izumi/distage/factory.py"
 SUBCONTEXT: Final = "src/izumi/distage/subcontext.py"
 
+R_LAUNCHER: Final = "src/izumi/distage/roles/launcher.py"
+R_INFO: Final = "src/izumi/distage/roles/info.py"
+R_ROLE: Final = "src/izumi/distage/roles/role.py"
+R_ERRORS: Final = "src/izumi/distage/roles/errors.py"
+R_SHUTDOWN: Final = "src/izumi/distage/roles/shutdown.py"
+R_ACTIVATION: Final = "src/izumi/distage/roles/activation.py"
+R_LOGS: Final = "src/izumi/distage/roles/logs.py"
+R_BUNDLED: Final = "src/izumi/distage/roles/bundled.py"
+R_CHECK: Final = "src/izumi/distage/roles/check.py"
+
 # the tests of the solver, with the replay of the answers of upstream
 SOLVER_TESTS: Final = (
     "tests/mutants_found/test_solver.py",
@@ -65,6 +75,20 @@ SOLVER_TESTS: Final = (
 DEFINITION_TESTS: Final = ("tests/definition", "tests/mutants_found/test_definition.py")
 # the tests of planning, verification and provisioning through the public API
 HIGH_TESTS: Final = ("tests/mutants_found/test_planning.py", "tests/provision", "tests/planner")
+# the tests of the roles in one process; those that start processes are slow and depend on signals
+ROLES_TESTS: Final = (
+    "tests/mutants_found/test_roles.py",
+    "tests/roles/test_bundled.py",
+    "tests/roles/test_check.py",
+    "tests/roles/test_errors.py",
+    "tests/roles/test_examples.py",
+    "tests/roles/test_failures.py",
+    "tests/roles/test_launch.py",
+    "tests/roles/test_logging.py",
+    "tests/roles/test_main.py",
+    "tests/roles/test_old_defects.py",
+    "tests/roles/test_stopping.py",
+)
 # the tests of the command line, with the replay of the answers of the upstream parser
 CLI_TESTS: Final = ("tests/cli", "tests/conformance/clicorpus", "tests/mutants_found/test_cli.py")
 
@@ -3895,6 +3919,1228 @@ PROVISION_MUTANTS: Final = (
     ),
 )
 
+ROLES_MUTANTS: Final = (
+    # ---- the roles of a module (spec-roles; Gore's docs/roles.md) ----
+    Mutant(
+        name="roles: two components under one role name are accepted",
+        file=R_INFO,
+        old="        if role.key != binding.key:\n",
+        new="        if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a binding that is marked as a role twice is accepted",
+        file=R_INFO,
+        old=("        if len(tags) > 1:\n            problems.append(\n"),
+        new=("        if False:\n            problems.append(\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a role bound under two conditions has one binding",
+        file=R_INFO,
+        old="        variants.append(RoleVariant(role, len(variants), binding))\n",
+        new=(
+            "        if all(variant.role is not role for variant in variants):\n"
+            "            variants.append(RoleVariant(role, len(variants), binding))\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: the available roles are listed in the order of the module",
+        file=R_INFO,
+        old="    return tuple(sorted(by_id.values(), key=lambda role: role.descriptor.id)), tuple(variants)\n",
+        new="    return tuple(by_id.values()), tuple(variants)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: every available role is marked as launched",
+        file=R_INFO,
+        old="            f\"{'[+]' if role.descriptor.id in required else '[ ]'} {role}\"\n",
+        new='            f"[+] {role}"\n',
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: an application without roles lists nothing",
+        file=R_INFO,
+        old=('    if lines == "":\n        return "the application declares no roles"\n'),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: the bundled roles count as roles of the application",
+        file=R_LAUNCHER,
+        old=("        if role.bundled:\n            continue\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a task is an element of the set of services",
+        file=R_LAUNCHER,
+        old=("            case RoleKind.TASK:\n                key = tasks\n"),
+        new=("            case RoleKind.TASK:\n                key = services\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: the entry of a role exists whatever the condition of its binding",
+        file=R_LAUNCHER,
+        old="            Binding(key, BindingKind.ELEMENT, declared.tags, entry, declared.origin, ())\n",
+        new="            Binding(key, BindingKind.ELEMENT, frozenset(), entry, declared.origin, ())\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: what the launcher provides overrides the application",
+        file=R_LAUNCHER,
+        old="        return _launcher_module(parts, variants).overridden_by(self.module)\n",
+        new="        return self.module.overridden_by(_launcher_module(parts, variants))\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a role name that starts with a colon is accepted",
+        file=R_ROLE,
+        old='        elif self.id.startswith(":") or any(character.isspace() for character in self.id):\n',
+        new="        elif any(character.isspace() for character in self.id):\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a role without a name is accepted",
+        file=R_ROLE,
+        old=(
+            '        if self.id == "":\n'
+            '            problem = "a role needs a name: the id of its descriptor is empty"\n'
+            "        elif"
+        ),
+        new="        if",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="roles: a class that is a task and a service is a role",
+        file=R_ROLE,
+        old="    if is_task == is_service:\n",
+        new="    if not is_task and not is_service:\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- the checks before anything is constructed ----
+    Mutant(
+        name="launcher: an unknown role is left out silently",
+        file=R_LAUNCHER,
+        old=('        if unknown:\n            raise RoleAppError(f"unknown roles: '),
+        new=('        if False:\n            raise RoleAppError(f"unknown roles: '),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a launch without roles succeeds",
+        file=R_LAUNCHER,
+        old="        if not args.roles:\n",
+        new="        if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the arguments of a role are not checked",
+        file=R_LAUNCHER,
+        old=(
+            "            except cli.UsageError as error:\n"
+            "                raise RoleAppError(\n"
+            '                    f"the arguments of the role'
+        ),
+        new=(
+            "            except cli.UsageError:\n"
+            "                continue\n"
+            "                raise RoleAppError(\n"
+            '                    f"the arguments of the role'
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a role accepts free arguments whatever it declares",
+        file=R_LAUNCHER,
+        old="                    given.role_parameters, free_args_allowed=role.descriptor.free_args\n",
+        new="                    given.role_parameters, free_args_allowed=True\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: free arguments are accepted before the first role",
+        file=R_LAUNCHER,
+        old="            self._all_options().check(global_parameters, free_args_allowed=False)\n",
+        new="            self._all_options().check(global_parameters, free_args_allowed=True)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the options of the application are unknown to the launcher",
+        file=R_LAUNCHER,
+        old="            self._all_options().check(global_parameters, free_args_allowed=False)\n",
+        new="            LAUNCHER_OPTIONS.check(global_parameters, free_args_allowed=False)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: an option of the application that clashes with one of the launcher is accepted",
+        file=R_LAUNCHER,
+        old=(
+            "        try:\n"
+            "            self._all_options()\n"
+            "        except cli.ParserDefinitionError as error:\n"
+        ),
+        new=(
+            "        try:\n            pass\n        except cli.ParserDefinitionError as error:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a role named twice is raised as the parser reports it",
+        file=R_LAUNCHER,
+        old=(
+            "        except cli.DuplicatedRolesError as error:\n"
+            '            raise RoleAppError(f"{error}\\n\\n{cli.EXAMPLE}") from error\n'
+        ),
+        new=("        except cli.DuplicatedRolesError:\n            raise\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the message about an unknown role does not list the roles",
+        file=R_LAUNCHER,
+        old="            raise RoleAppError(f\"unknown roles: {', '.join(unknown)}\\n\\n{role_list(available)}\")\n",
+        new="            raise RoleAppError(f\"unknown roles: {', '.join(unknown)}\")\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- required roles, the plan and the order ----
+    Mutant(
+        name="launcher: a required role runs again when the command line names it",
+        file=R_LAUNCHER,
+        old=(
+            "    roles = {role.role: role for role in named}\n"
+            "    for role in required:\n"
+            "        roles.setdefault(role.role, role)\n"
+            "    return tuple(roles.values())\n"
+        ),
+        new="    return (*named, *required)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the arguments of a required role win over those of the command line",
+        file=R_LAUNCHER,
+        old="        roles.setdefault(role.role, role)\n",
+        new="        roles[role.role] = role\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the required roles are not launched",
+        file=R_LAUNCHER,
+        old="        args = cli.RoleAppArgs(global_parameters, _with_required(parsed.roles, self.required_roles))\n",
+        new="        args = cli.RoleAppArgs(global_parameters, parsed.roles)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: every role gets the arguments of the first",
+        file=R_LAUNCHER,
+        old="            _Entrypoint(role, args.role_parameters, locator.get(role.key))\n",
+        new=(
+            "            _Entrypoint(\n"
+            "                role, self.prepared.args.roles[0].role_parameters, locator.get(role.key)\n"
+            "            )\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a service named before a task starts before it",
+        file=R_LAUNCHER,
+        old=(
+            "        tasks = [entry for entry in entrypoints if entry.role.kind is RoleKind.TASK]\n"
+            "        services = [entry for entry in entrypoints if entry.role.kind is RoleKind.SERVICE]\n"
+        ),
+        new=("        tasks = entrypoints\n        services: list[_Entrypoint] = []\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: services are stopped in the order they started",
+        file=R_LAUNCHER,
+        old=(
+            "        for service in reversed(running):\n"
+            "            if service.stop is None:\n"
+            "                continue\n"
+            "            try:\n"
+            "                await awaited(service.stop())\n"
+            "            except Exception as error:\n"
+            "                failures.add(\n"
+        ),
+        new=(
+            "        for service in running:\n"
+            "            if service.stop is None:\n"
+            "                continue\n"
+            "            try:\n"
+            "                await awaited(service.stop())\n"
+            "            except Exception as error:\n"
+            "                failures.add(\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the default activation wins over the command line",
+        file=R_LAUNCHER,
+        old="            activation=self.default_activation.with_choices(*choices),\n",
+        new="            activation=Activation(*choices).with_choices(*self.default_activation.choices),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the default activation is ignored",
+        file=R_LAUNCHER,
+        old="            activation=self.default_activation.with_choices(*choices),\n",
+        new="            activation=Activation(*choices),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: ExitImmediately is ignored",
+        file=R_LAUNCHER,
+        old=("        if self.config.exit_immediately:\n            return\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the launcher does not wait for a request to stop",
+        file=R_LAUNCHER,
+        old=("        if self.config.exit_immediately:\n            return\n"),
+        new=("        if True:\n            return\n"),
+        tests=ROLES_TESTS,
+    ),
+    # ---- the failure table ----
+    Mutant(
+        name="launcher: a task that fails does not end the launch",
+        file=R_LAUNCHER,
+        old=(
+            "            except Exception as error:\n"
+            '                raise RoleAppError.caused(f"the task :{entry.id} failed", error) from error\n'
+        ),
+        new=("            except Exception:\n                pass\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the failure of a task is raised as it is",
+        file=R_LAUNCHER,
+        old=(
+            "            except Exception as error:\n"
+            '                raise RoleAppError.caused(f"the task :{entry.id} failed", error) from error\n'
+        ),
+        new=("            except Exception:\n                raise\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: services start after one failed to",
+        file=R_LAUNCHER,
+        old=(
+            "                raise RoleAppError.caused(\n"
+            '                    f"the service :{entry.id} failed to start", error\n'
+            "                ) from error\n"
+        ),
+        new="                continue\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a service that fails to start leaves the others running",
+        file=R_LAUNCHER,
+        old=(
+            "        try:\n"
+            "            await self._serve(services, running)\n"
+            "        except BaseException as failure:\n"
+            "            failures.add(failure)\n"
+        ),
+        new="        await self._serve(services, running)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the failure of a stop is dropped",
+        file=R_LAUNCHER,
+        old=(
+            "                failures.add(\n"
+            '                    RoleAppError.caused(f"the service :{service.id} failed to stop", error)\n'
+            "                )\n"
+        ),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a service that fails to stop keeps the others running",
+        file=R_LAUNCHER,
+        old=(
+            "                failures.add(\n"
+            '                    RoleAppError.caused(f"the service :{service.id} failed to stop", error)\n'
+            "                )\n"
+        ),
+        new=(
+            "                failures.add(\n"
+            '                    RoleAppError.caused(f"the service :{service.id} failed to stop", error)\n'
+            "                )\n"
+            "                break\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a service without a stop function ends the stopping",
+        file=R_LAUNCHER,
+        old=(
+            "            if service.stop is None:\n"
+            "                continue\n"
+            "            try:\n"
+            "                await awaited(service.stop())\n"
+            "            except Exception as error:\n"
+            "                failures.add(\n"
+        ),
+        new=(
+            "            if service.stop is None:\n"
+            "                break\n"
+            "            try:\n"
+            "                await awaited(service.stop())\n"
+            "            except Exception as error:\n"
+            "                failures.add(\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: an interrupt of a stop ends the stopping",
+        file=R_LAUNCHER,
+        old=(
+            "            except BaseException as interruption:\n"
+            "                failures.add(interruption)\n"
+            "            else:\n"
+        ),
+        new=(
+            "            except BaseException as interruption:\n"
+            "                failures.add(interruption)\n"
+            "                break\n"
+            "            else:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the failure of a release is dropped",
+        file=R_LAUNCHER,
+        old=(
+            "        try:\n"
+            "            await locator.aclose()\n"
+            "        except BaseException as failure:\n"
+            "            failures.add(failure)\n"
+        ),
+        new=(
+            "        try:\n"
+            "            await locator.aclose()\n"
+            "        except BaseException:\n"
+            "            pass\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: nothing is released after a failure of the roles",
+        file=R_LAUNCHER,
+        old=(
+            "        try:\n"
+            "            await self._roles(locator, failures)\n"
+            "        except BaseException as failure:\n"
+            "            failures.add(failure)\n"
+        ),
+        new="        await self._roles(locator, failures)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the failures of a launch are not raised",
+        file=R_LAUNCHER,
+        old="        failures.raise_if_any()\n",
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: of several failures the first alone is raised",
+        file=R_ERRORS,
+        old="    if len(failures) == 1:\n",
+        new="    if True:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: one failure is raised in a group",
+        file=R_ERRORS,
+        old=("    if len(failures) == 1:\n        return failures[0]\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: an interruption is recorded as a failure",
+        file=R_ERRORS,
+        old=(
+            "        if isinstance(failure, Exception):\n"
+            "            self.errors.append(failure)\n"
+            "        elif self.interruption is None:\n"
+        ),
+        new=(
+            "        if isinstance(failure, Exception):\n"
+            "            self.errors.append(failure)\n"
+            "        elif False:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: the failures win over an interruption",
+        file=R_ERRORS,
+        old=("        if self.interruption is not None:\n            for error in self.errors:\n"),
+        new=(
+            "        if self.interruption is not None and not self.errors:\n"
+            "            for error in self.errors:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: an interruption carries no note of what failed as well",
+        file=R_ERRORS,
+        old='                annotate(self.interruption, f"failed as well: {failure_text(error)}")\n',
+        new="                pass\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: the cause of a shutdown comes after the failures of the end",
+        file=R_ERRORS,
+        old="        self.errors.insert(0, cause)\n",
+        new="        self.errors.append(cause)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: the failure of a role has no cause",
+        file=R_ERRORS,
+        old="        error.__cause__ = cause\n",
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="failures: an error of the library is rendered with its type",
+        file=R_ERRORS,
+        old=("    if not isinstance(error, DistageError):\n        return error_text(error)\n"),
+        new=("    if True:\n        return error_text(error)\n"),
+        tests=ROLES_TESTS,
+    ),
+    # ---- the shutdown initiator ----
+    Mutant(
+        name="shutdown: the last call of initiate counts",
+        file=R_SHUTDOWN,
+        old=("            if self._initiated:\n                return\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: the cause of a shutdown is dropped",
+        file=R_LAUNCHER,
+        old=("        if cause is not None:\n            failures.add_cause(cause)\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: a cause that is not an Exception is accepted",
+        file=R_SHUTDOWN,
+        old="        if cause is not None and not _is_error(cause):\n",
+        new="        if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: a request does not wake the launch",
+        file=R_SHUTDOWN,
+        old=("            if self._wake is not None:\n                self._wake()\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: a request after the end of the launch wakes it",
+        file=R_SHUTDOWN,
+        old=("            self._wake = None\n            return self._cause\n"),
+        new="            return self._cause\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: a request without a cause fails the launch",
+        file=R_SHUTDOWN,
+        old=("            self._initiated = True\n            self._cause = cause\n"),
+        new=(
+            "            self._initiated = True\n"
+            "            self._cause = cause or RuntimeError()\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    # ---- cancellation and the turns of the event loop ----
+    Mutant(
+        name="launcher: the event loop gets no turn before a role",
+        file=R_LAUNCHER,
+        old=('        is handled.\n        """\n        await asyncio.sleep(0)\n'),
+        new=('        is handled.\n        """\n        pass\n'),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: the event loop gets no turn before the stopping and the releasing",
+        file=R_LAUNCHER,
+        old=(
+            "        try:\n"
+            "            await asyncio.sleep(0)\n"
+            "        except BaseException as interruption:\n"
+            "            failures.add(interruption)\n"
+        ),
+        new="        del failures\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a cancellation while waiting is swallowed",
+        file=R_LAUNCHER,
+        old=("            if not self.requests.cancellation_stops:\n                raise\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: a signal before a task does not end the launch",
+        file=R_LAUNCHER,
+        old=(
+            "            if self.requests.signal is not None:\n"
+            "                raise RoleAppError(\n"
+        ),
+        new=("            if False:\n                raise RoleAppError(\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="launcher: services go on starting after a signal",
+        file=R_LAUNCHER,
+        old=(
+            "            if self.requests.signal is not None:\n"
+            "                # asked to stop while starting: no further service starts, what runs is stopped\n"
+            "                break\n"
+        ),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    # ---- the activation of the command line ----
+    Mutant(
+        name="activation: a choice without a value is accepted",
+        file=R_ACTIVATION,
+        old='        if not separator or axis_name == "" or choice_name == "":\n',
+        new='        if not separator or axis_name == "":\n',
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: a choice without an axis is looked up",
+        file=R_ACTIVATION,
+        old='        if not separator or axis_name == "" or choice_name == "":\n',
+        new='        if not separator or choice_name == "":\n',
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the name of an axis is compared as it is written",
+        file=R_ACTIVATION,
+        old="        axis = _axis_named(axis_name.lower(), axes)\n",
+        new="        axis = _axis_named(axis_name, axes)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the name that an axis declares is compared as it is declared",
+        file=R_ACTIVATION,
+        old="    found = [axis for axis in axes if axis.axis_name().lower() == name]\n",
+        new="    found = [axis for axis in axes if axis.axis_name() == name]\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the name of a choice is compared as it is written",
+        file=R_ACTIVATION,
+        old="    found = [choice for choice in axis if choice.choice_name.lower() == name.lower()]\n",
+        new="    found = [choice for choice in axis if choice.choice_name.lower() == name]\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the name that a choice declares is compared as it is declared",
+        file=R_ACTIVATION,
+        old="    found = [choice for choice in axis if choice.choice_name.lower() == name.lower()]\n",
+        new="    found = [choice for choice in axis if choice.choice_name == name.lower()]\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: of two axes with one name in lower case the first is taken",
+        file=R_ACTIVATION,
+        old=(
+            "    found = [axis for axis in axes if axis.axis_name().lower() == name]\n"
+            "    if len(found) == 1:\n"
+        ),
+        new=(
+            "    found = [axis for axis in axes if axis.axis_name().lower() == name]\n"
+            "    if found:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: of two choices of one axis the first wins",
+        file=R_ACTIVATION,
+        old="    if conflicts:\n",
+        new="    if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the same choice twice is a conflict",
+        file=R_ACTIVATION,
+        old=("        if choice not in given:\n            given.append(choice)\n"),
+        new="        given.append(choice)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: an axis with a choice is reported as open",
+        file=R_ACTIVATION,
+        old="    return tuple(axis for axis in axes if axis not in chosen)\n",
+        new="    return tuple(axes)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: the choices of the command line are ignored",
+        file=R_LAUNCHER,
+        old="        choices = parse_choices(chosen, self.module.axes())\n",
+        new="        choices = parse_choices([], self.module.axes())\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="activation: only the first -u counts",
+        file=R_LAUNCHER,
+        old="        chosen = [value.value for value in global_parameters.find_values(OPTION_USE)]\n",
+        new="        chosen = [value.value for value in global_parameters.find_values(OPTION_USE)][:1]\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- the log of a launch ----
+    Mutant(
+        name="log: the level option is ignored",
+        file=R_LAUNCHER,
+        old="            level=DEFAULT_LEVEL if level is None else parse_level(level.value),\n",
+        new="            level=DEFAULT_LEVEL,\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the format option is ignored",
+        file=R_LAUNCHER,
+        old="            format=LogFormat.TEXT if format is None else parse_format(format.value),\n",
+        new="            format=LogFormat.TEXT,\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the name of a level is compared as it is written",
+        file=R_LOGS,
+        old=("    wanted = text.lower()\n    for name, level in (*_LEVELS, *_LEVEL_ALIASES):\n"),
+        new=("    wanted = text\n    for name, level in (*_LEVELS, *_LEVEL_ALIASES):\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: an unknown level means info",
+        file=R_LOGS,
+        old='    raise RoleAppError(f"unknown log level {quote(text)} (levels: {names})")\n',
+        new=("    del names\n    return DEFAULT_LEVEL\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: an unknown format means text",
+        file=R_LOGS,
+        old='    raise RoleAppError(f"unknown log format {quote(text)} (formats: {names})")\n',
+        new=("    del names\n    return LogFormat.TEXT\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: warning is no spelling of a level",
+        file=R_LOGS,
+        old="    for name, level in (*_LEVELS, *_LEVEL_ALIASES):\n",
+        new="    for name, level in _LEVELS:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: trace is the level of debug",
+        file=R_LOGS,
+        old='    ("trace", TRACE),\n',
+        new='    ("trace", logging.DEBUG),\n',
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the level below debug has no name",
+        file=R_LOGS,
+        old="    return dict(_LEVEL_NAMES).get(record.levelno, record.levelname)\n",
+        new="    return record.levelname\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the json format writes text",
+        file=R_LOGS,
+        old=("        case LogFormat.JSON:\n            return JsonFormatter()\n"),
+        new=("        case LogFormat.JSON:\n            return TextFormatter()\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: a value that JSON cannot express breaks the line",
+        file=R_LOGS,
+        old=(
+            "    try:\n"
+            "        return json.dumps(value, allow_nan=False, default=_safe_repr)\n"
+            "    except Exception:\n"
+            "        return json.dumps(_safe_repr(value))\n"
+        ),
+        new="    return json.dumps(value, allow_nan=False, default=_safe_repr)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: a float that is not finite is written as JSON does not allow",
+        file=R_LOGS,
+        old="        return json.dumps(value, allow_nan=False, default=_safe_repr)\n",
+        new="        return json.dumps(value, default=_safe_repr)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: an extra field replaces a fixed field of the same name",
+        file=R_LOGS,
+        old="            entry.setdefault(name, _json_value(value))\n",
+        new="            entry[name] = _json_value(value)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the traceback is left out of a JSON line",
+        file=R_LOGS,
+        old=(
+            "        if trace is not None:\n"
+            "            entry[_FIELD_EXCEPTION] = json.dumps(trace)\n"
+        ),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the extra fields are left out of a text line",
+        file=R_LOGS,
+        old='            line += f" {name}={_text_value(value)}"\n',
+        new="            del name, value\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: a value with a space is not quoted in a text line",
+        file=R_LOGS,
+        old="    return text if plain else quote(text)\n",
+        new="    return text\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: a message whose arguments do not fit stops the log",
+        file=R_LOGS,
+        old=(
+            "    try:\n"
+            "        return record.getMessage()\n"
+            "    except Exception:\n"
+            '        return f"{_safe_repr(record.msg)} % {_safe_repr(record.args)}"\n'
+        ),
+        new="    return record.getMessage()\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the handlers of the root logger stay beside the one of the launch",
+        file=R_LOGS,
+        old="            root.handlers = [handler]\n",
+        new="            root.addHandler(handler)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the handlers of the root logger are not restored",
+        file=R_LOGS,
+        old="            root.handlers = list(displaced.handlers)\n",
+        new="            pass\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the level of the root logger is not restored",
+        file=R_LOGS,
+        old="            root.setLevel(displaced.level)\n",
+        new="            pass\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the handler of a launch stays on the root logger",
+        file=R_LOGS,
+        old="        root.removeHandler(handler)\n",
+        new="        pass\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the launch that ends first restores the root logger under the others",
+        file=R_LOGS,
+        old=(
+            "            if displaced is not None:\n"
+            "                running[0].displaced = displaced\n"
+        ),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the root logger has the level of the launch that began last",
+        file=R_LOGS,
+        old="        root.setLevel(min(each.level for each in (*running, handler)))\n",
+        new="        root.setLevel(handler.level)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="log: the handler writes records below the level of its launch",
+        file=R_LOGS,
+        old="        self.setLevel(level)\n",
+        new="        pass\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- colours and main ----
+    Mutant(
+        name="colors: NO_COLOR is ignored",
+        file=R_LAUNCHER,
+        old='    if os.environ.get(_NO_COLOR, "") != "" or os.environ.get(_TERM) == _DUMB_TERMINAL:\n',
+        new="    if os.environ.get(_TERM) == _DUMB_TERMINAL:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="colors: a dumb terminal shows colors",
+        file=R_LAUNCHER,
+        old='    if os.environ.get(_NO_COLOR, "") != "" or os.environ.get(_TERM) == _DUMB_TERMINAL:\n',
+        new='    if os.environ.get(_NO_COLOR, "") != "":\n',
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="colors: an empty NO_COLOR turns colors off",
+        file=R_LAUNCHER,
+        old='    if os.environ.get(_NO_COLOR, "") != "" or os.environ.get(_TERM) == _DUMB_TERMINAL:\n',
+        new="    if os.environ.get(_NO_COLOR) is not None or os.environ.get(_TERM) == _DUMB_TERMINAL:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="colors: a stream that is no terminal shows colors",
+        file=R_LAUNCHER,
+        old="    return stream.isatty()\n",
+        new="    return True\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="main: a failed launch exits with the status 0",
+        file=R_LAUNCHER,
+        old="_FAILURE_STATUS: Final = 1\n",
+        new="_FAILURE_STATUS: Final = 0\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="main: the error of a failed launch is not printed",
+        file=R_LAUNCHER,
+        old="            print(failure_text(error), file=sys.stderr)\n",
+        new="            pass\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="main: the command line of the process is used although another is given",
+        file=R_LAUNCHER,
+        old="            asyncio.run(self._launch(sys.argv[1:] if argv is None else argv, config))\n",
+        new="            asyncio.run(self._launch(sys.argv[1:], config))\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="main: the handlers of the signals are not put back",
+        file=R_LAUNCHER,
+        old=(
+            "            if handler is not None:\n                signal.signal(number, handler)\n"
+        ),
+        new="            del number, handler\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- the bundled roles ----
+    Mutant(
+        name="bundled: a task with two conditional bindings runs twice",
+        file=R_BUNDLED,
+        old=("        by_id.setdefault(entry.id, entry)\n    return list(by_id.values())\n"),
+        new=(
+            '        by_id.setdefault(f"{entry.id} {entry.position}", entry)\n'
+            "    return list(by_id.values())\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the roles run in the order of a set",
+        file=R_BUNDLED,
+        old="    for entry in sorted(entries, key=lambda entry: entry.position):\n",
+        new="    for entry in sorted(entries, key=lambda entry: -entry.position):\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: all-tasks goes on after a task failed",
+        file=R_BUNDLED,
+        old=(
+            "            except Exception as error:\n"
+            '                raise RoleAppError.caused(f"task :{entry.id}", error) from error\n'
+        ),
+        new=("            except Exception:\n                continue\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: all-roles stops its services in the order they started",
+        file=R_BUNDLED,
+        old="    for service in reversed(running):\n",
+        new="    for service in running:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: all-roles leaves services running when one fails to start",
+        file=R_BUNDLED,
+        old=("        if failures:\n            await _stop_all(running, failures)\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: all-roles goes on starting after a service failed",
+        file=R_BUNDLED,
+        old=(
+            '                failures.add(RoleAppError.caused(f"service :{entry.id}", error))\n'
+            "                break\n"
+        ),
+        new=(
+            '                failures.add(RoleAppError.caused(f"service :{entry.id}", error))\n'
+            "                continue\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the failure of a start in all-roles is dropped",
+        file=R_BUNDLED,
+        old=("            await _stop_all(running, failures)\n        failures.raise_if_any()\n"),
+        new="            await _stop_all(running, failures)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the failure of a stop in all-roles is dropped",
+        file=R_BUNDLED,
+        old=(
+            "            await _stop_all(running, stopping)\n            stopping.raise_if_any()\n"
+        ),
+        new="            await _stop_all(running, stopping)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: a service that fails to stop keeps the others of all-roles running",
+        file=R_BUNDLED,
+        old=(
+            '            failures.add(RoleAppError.caused(f"service :{service.id}", error))\n'
+            "        except BaseException as stop:\n"
+        ),
+        new=(
+            '            failures.add(RoleAppError.caused(f"service :{service.id}", error))\n'
+            "            break\n"
+            "        except BaseException as stop:\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help goes to the standard output whatever the launch was given",
+        file=R_BUNDLED,
+        old="        print(cli.make_docs(self._schema, colors=self._output.colors), file=self._output.stream)\n",
+        new="        print(cli.make_docs(self._schema, colors=self._output.colors))\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help is written with colors whatever the stream shows",
+        file=R_BUNDLED,
+        old="        print(cli.make_docs(self._schema, colors=self._output.colors), file=self._output.stream)\n",
+        new="        print(cli.make_docs(self._schema, colors=True), file=self._output.stream)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help lists no roles",
+        file=R_LAUNCHER,
+        old="            tuple(role.descriptor.schema() for role in available),\n",
+        new="            (),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help does not list the choices of the axes",
+        file=R_LAUNCHER,
+        old=("        if axes:\n            notes += "),
+        new=("        if False:\n            notes += "),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help names the launcher instead of the application",
+        file=R_LAUNCHER,
+        old="        program = _DEFAULT_PROGRAM if self.name is None else self.name\n",
+        new="        program = _DEFAULT_PROGRAM\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help leaves out the version of the application",
+        file=R_LAUNCHER,
+        old='            title = self.name if self.version is None else f"{self.name} {self.version}"\n',
+        new="            title = self.name\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: the help does not list the options of the application",
+        file=R_LAUNCHER,
+        old="            cli.GlobalArgsSchema(parser=self._all_options(), doc=doc, notes=notes),\n",
+        new="            cli.GlobalArgsSchema(parser=LAUNCHER_OPTIONS, doc=doc, notes=notes),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="bundled: a bundled role has the position of its caller",
+        file=R_BUNDLED,
+        old="        origin_of(role.start),\n",
+        new="        Origin.of_caller(),\n",
+        tests=ROLES_TESTS,
+    ),
+    # ---- the wiring check ----
+    Mutant(
+        name="check: an empty selection selects no role",
+        file=R_CHECK,
+        old="    tokens = selection.split() or [_ALL]\n",
+        new=(
+            "    tokens = selection.split()\n"
+            "    if not tokens:\n"
+            "        raise _invalid(selection)\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: the roles that a selection excludes are checked",
+        file=R_CHECK,
+        old="    selected = tuple(role for role in available if (role.descriptor.id in named) != excluding)\n",
+        new=(
+            "    selected = tuple(\n"
+            "        role for role in available if excluding or role.descriptor.id in named\n"
+            "    )\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a selection by name selects every role",
+        file=R_CHECK,
+        old="    selected = tuple(role for role in available if (role.descriptor.id in named) != excluding)\n",
+        new=(
+            "    selected = tuple(\n"
+            "        role for role in available if not excluding or role.descriptor.id not in named\n"
+            "    )\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: an unknown role in a selection is ignored",
+        file=R_CHECK,
+        old="    if unknown:\n",
+        new="    if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a selection that leaves no role passes on",
+        file=R_CHECK,
+        old="    if not selected:\n",
+        new="    if False:\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a name after the asterisk needs no dash",
+        file=R_CHECK,
+        old="        if any(not token.startswith(_EXCLUDED) or token == _EXCLUDED for token in tokens[1:]):\n",
+        new="        if any(token == _EXCLUDED for token in tokens[1:]):\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a dash in a selection by name is part of the name",
+        file=R_CHECK,
+        old="        if any(token.startswith(_EXCLUDED) or token == _ALL for token in tokens):\n",
+        new="        if any(token == _ALL for token in tokens):\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a role cannot be written with its colon",
+        file=R_CHECK,
+        old="        named = [token.removeprefix(_ROLE_PREFIX) for token in tokens]\n",
+        new="        named = list(tokens)\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: the excluded activations are ignored",
+        file=R_LAUNCHER,
+        old="            exclude=exclusions,\n",
+        new="            exclude=(),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: an exclusion of several choices forbids each of them",
+        file=R_CHECK,
+        old="            exclusions.append(parse_choices(points, axes))\n",
+        new="            exclusions.extend((choice,) for choice in parse_choices(points, axes))\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: an empty part of the exclusions is an exclusion",
+        file=R_CHECK,
+        old=("        if not points:\n            continue\n"),
+        new="",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: a faulty exclusion is raised as an error of a launch",
+        file=R_CHECK,
+        old=(
+            "        except RoleAppError as error:\n"
+            '            raise _refused(f"the excluded activation {quote(part.strip())}: {error}") from error\n'
+        ),
+        new=("        except RoleAppError:\n            raise\n"),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: the provided keys are dropped",
+        file=R_LAUNCHER,
+        old="            provided=provided,\n",
+        new="            provided=(),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: the budget is dropped",
+        file=R_LAUNCHER,
+        old="            budget=budget,\n",
+        new="            budget=None,\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: allow_unused is dropped",
+        file=R_LAUNCHER,
+        old="            allow_unused=allow_unused,\n",
+        new="            allow_unused=False,\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: every role is a root whatever the selection",
+        file=R_LAUNCHER,
+        old=(
+            "        roots = Roots.target(*(role.key for role in selected))\n"
+            "        return Injector().verify(\n"
+        ),
+        new=(
+            "        roots = Roots.target(*(role.key for role in available))\n"
+            "        return Injector().verify(\n"
+        ),
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="check: the default activation restricts the check",
+        file=R_LAUNCHER,
+        old="            PlannerInput([module], roots),\n",
+        new="            PlannerInput([module], roots, self.default_activation),\n",
+        tests=ROLES_TESTS,
+    ),
+    Mutant(
+        name="shutdown: a cause that is given while the application stops does not count",
+        file=R_LAUNCHER,
+        old=(
+            "        await self._deliver_pending(failures)\n"
+            "        try:\n"
+            "            await locator.aclose()\n"
+            "        except BaseException as failure:\n"
+            "            failures.add(failure)\n"
+            '        _log.info("Application finished")\n'
+            "        # read last: a cause that is given while the application is stopped counts as well\n"
+            "        cause = prepared.shutdown.end()\n"
+        ),
+        new=(
+            "        cause = prepared.shutdown.end()\n"
+            "        await self._deliver_pending(failures)\n"
+            "        try:\n"
+            "            await locator.aclose()\n"
+            "        except BaseException as failure:\n"
+            "            failures.add(failure)\n"
+            '        _log.info("Application finished")\n'
+        ),
+        tests=ROLES_TESTS,
+    ),
+)
+
 MUTANTS: Final[tuple[Mutant, ...]] = (
     *SOLVER_MUTANTS,
     *CLI_MUTANTS,
@@ -3902,4 +5148,5 @@ MUTANTS: Final[tuple[Mutant, ...]] = (
     *PLANNING_MUTANTS,
     *REPORT_MUTANTS,
     *PROVISION_MUTANTS,
+    *ROLES_MUTANTS,
 )
