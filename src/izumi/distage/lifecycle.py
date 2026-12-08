@@ -18,7 +18,8 @@ from dataclasses import dataclass
 from typing import Any, Generic, NamedTuple, TypeVar, overload
 
 from izumi.distage.functoid import CallableKind, Functoid, callable_kind, callable_name
-from izumi.distage.keys import DistageError
+from izumi.distage.keys import DefinitionError, DistageError
+from izumi.distage.origin import Origin
 
 # Declared with explicit variance for the reason given at `izumi.distage.keys.T_co`.
 T_co = TypeVar("T_co", covariant=True)
@@ -45,9 +46,31 @@ def _nothing_to_release[R](value: R) -> Acquired[R]:
     return Acquired(value, None, None)
 
 
+def _require_one_argument(release: Callable[..., object]) -> None:
+    """Refuse a release function that cannot be called with the component alone."""
+    try:
+        signature = inspect.signature(release)
+    except Exception:
+        # The signature cannot be read, as that of many built-ins: nothing is known before the
+        # function is called.
+        return
+    try:
+        signature.bind(None)
+    except TypeError as error:
+        raise DefinitionError(
+            [
+                f"the release function {callable_name(release)} must accept exactly one "
+                f"positional argument, the component it releases: {error}"
+            ],
+            origin=Origin.of_caller(),
+            key=None,
+        ) from None
+
+
 def _releasing[R](
     release: Callable[[R], None] | Callable[[R], Awaitable[None]],
 ) -> Callable[[R], Acquired[R]]:
+    _require_one_argument(release)
     if callable_kind(release) is CallableKind.COROUTINE:
         release_async = typing.cast(Callable[[R], Awaitable[None]], release)
 
@@ -62,8 +85,9 @@ def _releasing[R](
             result = release(value)
             if inspect.iscoroutine(result):
                 result.close()
+            if inspect.isawaitable(result):
                 raise DistageError(
-                    f"the release function {name} returned a coroutine, but it is not declared "
+                    f"the release function {name} returned an awaitable, but it is not declared "
                     "with `async def`: what is asynchronous must be known before it is called"
                 )
 
@@ -186,7 +210,13 @@ class Lifecycle(Generic[T_co]):
     ) -> Lifecycle[object]:
         """
         A resource made by `acquire`, whose parameters are injected, and released by `release`,
-        which receives what `acquire` made. Either may be asynchronous.
+        which receives what `acquire` made as its one positional argument; a `release` that cannot
+        be called that way is a `DefinitionError`.
+
+        Either may be asynchronous, and is recognised as such by its declaration only: a function
+        declared with ``async def``. A `release` that is not declared so and returns an awaitable
+        all the same raises `DistageError` when the resource is released; nothing is awaited or
+        dropped silently.
         """
         functoid = Functoid.of(acquire)
         return Lifecycle(
