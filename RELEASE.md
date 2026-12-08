@@ -26,7 +26,7 @@ path = "src/izumi/__init__.py"
 
 ```bash
 uv run python scripts.py check     # tests, ruff, mypy, pyright
-uv run python scripts.py matrix    # the tests on Python 3.12, 3.13 and 3.14
+uv run python scripts.py matrix    # the tests and pyright on Python 3.12, 3.13 and 3.14
 uv run python scripts.py mutants   # every listed change to the library must fail a test
 uv run python scripts.py dist      # build into a temporary directory and check what the distributions hold
 ```

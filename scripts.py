@@ -66,16 +66,20 @@ def run_tests() -> int:
 
 
 def run_matrix() -> int:
-    """Run the test suite on every supported interpreter, each in an environment of its own."""
-    return run_all(
-        [
-            (
-                ["uv", "run", "--isolated", "--python", version, "pytest", "-q"],
-                f"tests on Python {version}",
-            )
-            for version in SUPPORTED_PYTHONS
-        ]
-    )
+    """Run the test suite and pyright on every supported interpreter, each in an environment of
+    its own.
+
+    pyright checks for the interpreter of the environment it runs in: code behind a check of
+    sys.version_info is analysed only for the versions that take that branch. Giving it another
+    version than that of its environment does not work for a version that lacks a module of the
+    standard library: pyright then reads the sources of the interpreter instead of stubs.
+    """
+    checks: list[tuple[list[str], str]] = []
+    for version in SUPPORTED_PYTHONS:
+        isolated = ["uv", "run", "--isolated", "--python", version]
+        checks.append(([*isolated, "pytest", "-q"], f"tests on Python {version}"))
+        checks.append(([*isolated, "pyright"], f"pyright on Python {version}"))
+    return run_all(checks)
 
 
 def run_lint() -> int:
@@ -89,27 +93,21 @@ def run_lint() -> int:
 
 
 def run_typecheck() -> int:
-    """Run mypy on the sources, the tests, the tools and the examples, and pyright on the sources,
-    each for the oldest and for the newest supported Python.
+    """Run mypy on the sources, the tests, the tools and the examples for the oldest and the
+    newest supported Python, and pyright on the sources for the Python of this environment.
 
     What a checker infers depends on the Python it targets: from 3.13 on, for example, a frozen
-    dataclass gets a __replace__ method that makes its type parameters invariant, and code behind
-    a check of sys.version_info is only analysed for the versions that take that branch. Without
-    an explicit version pyright targets the interpreter of the environment it runs in.
+    dataclass gets a __replace__ method that makes its type parameters invariant. mypy takes the
+    version as an option; pyright is run on every supported interpreter by `matrix` and by the CI.
     """
-    targets = (SUPPORTED_PYTHONS[0], SUPPORTED_PYTHONS[-1])
     mypy = [
         (
             ["uv", "run", "mypy", "--python-version", version, *TYPECHECKED],
             f"mypy for Python {version}",
         )
-        for version in targets
+        for version in (SUPPORTED_PYTHONS[0], SUPPORTED_PYTHONS[-1])
     ]
-    pyright = [
-        (["uv", "run", "pyright", "--pythonversion", version], f"pyright for Python {version}")
-        for version in targets
-    ]
-    return run_all(mypy + pyright)
+    return run_all([*mypy, (["uv", "run", "pyright"], "pyright")])
 
 
 def unexpected_sdist_members(names: list[str]) -> list[str]:

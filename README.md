@@ -1444,7 +1444,7 @@ explicit configuration axes.
 | Role launcher | The tests of Gore's launcher, which transcribe those of upstream `RoleAppTest` that are in scope; every row of the table of failures with plain and with `async def` roles; a cancellation before the launch starts, while a component is made, while a task runs, between two roles, while a service starts, while the services run, and during the stops and the releases; and two programs run as processes that are stopped by SIGINT and by SIGTERM | `tests/roles/`, `tests/docs/test_shop_launcher.py` |
 | The defects of 0.1.8 | Regression tests of the correct behaviour for the defects that the review of 0.1.8 reproduced, each named after the identifier of its defect in the review (`test_a1_...`, `test_h2_...`): 61 test functions, counted with `grep -c "^def test_" tests/*/test_old_defects.py` | `tests/definition/test_old_defects.py`, `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py`, `tests/roles/test_old_defects.py` |
 | Determinism | One module planned in processes with different hash seeds | `tests/planner/test_old_defects.py` |
-| Static types | Files of assignments that type-check only if the DSL infers what it should, under mypy and under pyright, each for Python 3.12 and for 3.14 | `tests/**/typing_cases.py` |
+| Static types | Files of assignments that type-check only if the DSL infers what it should, under mypy for Python 3.12 and 3.14 and under pyright on each supported interpreter | `tests/**/typing_cases.py` |
 | Interpreters | The whole suite on Python 3.12, 3.13 and 3.14; a warning fails a test | `uv run python scripts.py matrix` |
 | The tests themselves | A fixed list of 602 single changes to the library, each of which the tests must notice | `uv run python scripts.py mutants` |
 | These documents | 44 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared; the blocks marked as fragments are only compiled | `tests/docs/` |
@@ -1514,8 +1514,8 @@ The project uses [uv](https://docs.astral.sh/uv/); `nix develop` provides it.
 
 ```sh
 uv sync
-uv run python scripts.py check      # tests, ruff, mypy and pyright for Python 3.12 and 3.14
-uv run python scripts.py matrix     # the tests on Python 3.12, 3.13 and 3.14
+uv run python scripts.py check      # tests, ruff, mypy for Python 3.12 and 3.14, pyright
+uv run python scripts.py matrix     # the tests and pyright on Python 3.12, 3.13 and 3.14
 uv run python scripts.py mutants    # every listed change to the library must fail a test
 uv run python scripts.py dist       # build the distributions and check what they hold
 ```

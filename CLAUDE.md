@@ -11,9 +11,9 @@
 ## Development Commands
 
 ### Quick Commands
-- Run all checks: `uv run python scripts.py check` (tests, ruff, mypy and pyright for Python 3.12 and 3.14)
+- Run all checks: `uv run python scripts.py check` (tests, ruff, mypy for Python 3.12 and 3.14, pyright for the Python of the environment)
 - Run tests only: `uv run python scripts.py test`
-- Run the tests on Python 3.12, 3.13 and 3.14: `uv run python scripts.py matrix`
+- Run the tests and pyright on Python 3.12, 3.13 and 3.14: `uv run python scripts.py matrix`
 - Run linting only: `uv run python scripts.py lint`
 - Run type checking only: `uv run python scripts.py typecheck`
 - Build the distributions and check what they hold: `uv run python scripts.py dist`
@@ -22,7 +22,7 @@
 ### Individual Commands
 - Run tests: `uv run pytest`
 - Run linting: `uv run ruff check`
-- Run type checking: `uv run mypy src tests tools examples` or `uv run pyright` (each targets one Python version; `scripts.py typecheck` runs both for 3.12 and for 3.14)
+- Run type checking: `uv run mypy src tests tools examples` or `uv run pyright` (pyright checks for the Python of its environment: code for one version only, such as the branch for 3.14 in `functoid.py`, is checked by `matrix` and by the CI)
 - Auto-fix formatting: `uv run ruff format .`
 - Auto-fix linting: `uv run ruff check --fix`
 
