@@ -187,15 +187,15 @@ def verify(
         )
         for finding in verdict.findings
     )
-    # bindings that a failure names are not listed a second time
-    named = {binding for finding in verdict.findings for binding in finding.issue.bindings}
     # One module can serve several subcontexts, and then a binding is in the problem several
-    # times: it is unused if it is selected in none of them.
+    # times. It is unused if it is selected in none of them, and it is not listed a second time
+    # if a failure names it, in whichever of them.
+    named = {binding for failure in failures for binding in failure.issue.bindings}
     used = {slots[binding].binding for binding, selected in enumerate(verdict.used) if selected}
     unused = dict.fromkeys(
-        slots[binding].binding
-        for binding in verdict.unused
-        if binding not in named and slots[binding].binding not in used
+        binding
+        for binding in (slots[at].binding for at in verdict.unused)
+        if binding not in named and binding not in used
     )
     return Report(
         failures=failures,

@@ -502,3 +502,31 @@ def test_verification_agrees_with_planning_under_every_permitted_activation() ->
     # optional parameters without a component, weak references that are members, and cycles,
     # which in these modules only weak references close
     assert absent >= 50 and weak >= 100 and cycles >= 50
+
+
+# ---- findings of the review ----
+
+
+def test_a_binding_that_a_failure_names_is_not_unused_in_another_subcontext() -> None:
+    shared = ModuleDef()
+    shared.make(int).using().value(0)
+    conflicting = ModuleDef()
+    conflicting.include(shared)
+    conflicting.make(int).using().value(1)
+    shadowing = ModuleDef()
+    shadowing.include(shared)
+    shadowing.make(int).tagged(Repo.Prod).using().value(2)
+    shadowing.make(int).tagged(Repo.Dummy).using().value(3)
+    module = ModuleDef()
+    module.make_subcontext(int).named("conflicting").with_submodule(conflicting)
+    module.make_subcontext(int).named("shadowing").with_submodule(shadowing)
+    report = Injector().verify(PlannerInput([module]))
+    (failure,) = report.failures
+    assert failure.issue.kind is IssueKind.CONFLICTING_BINDINGS
+    assert report.unused == ()
+    # without the conflict the default is unused where it is shadowed, and nowhere selected
+    alone = ModuleDef()
+    alone.make_subcontext(int).named("shadowing").with_submodule(shadowing)
+    assert [tag_string(binding) for binding in Injector().verify(PlannerInput([alone])).unused] == [
+        ""
+    ]
