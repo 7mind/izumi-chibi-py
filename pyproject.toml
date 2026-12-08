@@ -132,6 +132,9 @@ strict_equality = true
 ignore_missing_imports = false
 exclude_gitignore = true
 strict = true
+# A key is often an abstract class or a protocol, and mypy refuses those where type[T] is
+# expected. Users of the library who check with mypy need the same setting; see the README.
+disable_error_code = ["type-abstract"]
 exclude = [
     "debug/",
 ]
