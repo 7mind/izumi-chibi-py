@@ -8,9 +8,8 @@ import logging
 import os
 import signal
 import sys
-import types
 import typing
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Final, TextIO, assert_never
@@ -32,7 +31,13 @@ from izumi.distage.locator import Locator, error_text
 from izumi.distage.origin import Origin
 from izumi.distage.planner_input import PlannerInput
 from izumi.distage.roles.activation import parse_choices, unset_axes
-from izumi.distage.roles.bundled import ServiceEntry, TaskEntry, service_entry, task_entry
+from izumi.distage.roles.bundled import (
+    ServiceEntry,
+    TaskEntry,
+    origin_of,
+    service_entry,
+    task_entry,
+)
 from izumi.distage.roles.check import parse_exclusions, select_roles
 from izumi.distage.roles.errors import Failures, RoleAppError
 from izumi.distage.roles.info import (
@@ -126,7 +131,7 @@ def _launcher_module(parts: _Parts, variants: Sequence[RoleVariant]) -> Module:
     tasks and of all services of the application, for ``:all-tasks`` and ``:all-roles``. An
     element of those exists under the condition of the binding it stands for.
     """
-    origin = _function_origin(_launcher_module)
+    origin = origin_of(_launcher_module)
     tasks, services = DIKey.of(set[TaskEntry]), DIKey.of(set[ServiceEntry])
     bindings = [
         _provided(cli.RoleAppArgs, parts.args, origin),
@@ -158,12 +163,6 @@ def _launcher_module(parts: _Parts, variants: Sequence[RoleVariant]) -> Module:
             Binding(key, BindingKind.ELEMENT, declared.tags, entry, declared.origin, ())
         )
     return Module(tuple(bindings))
-
-
-def _function_origin(function: Callable[..., object]) -> Origin:
-    """Where a function of this module is defined."""
-    assert isinstance(function, types.FunctionType), f"{function!r} is not a function"
-    return Origin(function.__code__.co_filename, function.__code__.co_firstlineno)
 
 
 @dataclass(frozen=True, slots=True)

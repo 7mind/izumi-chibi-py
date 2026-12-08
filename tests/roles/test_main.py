@@ -42,13 +42,13 @@ def signals_of_a_program() -> Iterator[None]:
     a shell started in the background inherits SIGINT as ignored, and an interrupt that a test
     sends to itself would then never arrive.
     """
-    foreground = {signal.SIGINT: signal.default_int_handler, signal.SIGTERM: signal.SIG_DFL}
-    inherited = {number: signal.signal(number, handler) for number, handler in foreground.items()}
+    interrupt = signal.signal(signal.SIGINT, signal.default_int_handler)
+    terminate = signal.signal(signal.SIGTERM, signal.SIG_DFL)
     try:
         yield
     finally:
-        for number, handler in inherited.items():
-            signal.signal(number, handler)
+        signal.signal(signal.SIGINT, interrupt)
+        signal.signal(signal.SIGTERM, terminate)
 
 
 def main(app: RoleAppMain, *args: str) -> None:

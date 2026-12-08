@@ -190,8 +190,8 @@ class AllRoles(Bundled, RoleService):
         return stop_all
 
 
-def _origin_of(function: Callable[..., object]) -> Origin:
-    """Where a function of this module is defined."""
+def origin_of(function: Callable[..., object]) -> Origin:
+    """Where a function of the launcher is defined: the position of what the launcher binds."""
     assert isinstance(function, types.FunctionType), f"{function!r} is not a function"
     return Origin(function.__code__.co_filename, function.__code__.co_firstlineno)
 
@@ -208,7 +208,7 @@ def _bundled(role: type[RoleTask | RoleService]) -> Binding:
         BindingKind.MAKE,
         frozenset(),
         FunctoidImpl(Functoid.of(constructor)),
-        _origin_of(role.start),
+        origin_of(role.start),
         (RoleTag.of(role),),
     )
 
