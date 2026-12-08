@@ -6,6 +6,7 @@ import enum
 import heapq
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import assert_never
 
 from izumi.distage._solver.problem import (
     NONE,
@@ -414,7 +415,8 @@ class _Planning:
         status = self._status
         delegating: list[int] = []
         for key in self._reached:
-            match self._outcome(key):
+            outcome = self._outcome(key)
+            match outcome:
                 case Outcome.BOUND:
                     status[key] = Status.BOUND
                 case Outcome.IMPORTED:
@@ -428,6 +430,8 @@ class _Planning:
                     status[key] = Status.FAILED
                 case Outcome.SPLIT:
                     raise AssertionError("planning does not resolve in split mode")
+                case _:
+                    assert_never(outcome)
         # a key that delegates to an absent key is absent itself
         fallback = self._problem.fallback
         settled = [False] * self._problem.keys

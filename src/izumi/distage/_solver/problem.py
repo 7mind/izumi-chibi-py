@@ -9,7 +9,7 @@ and weak set elements.
 
 import enum
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, assert_never
 
 UNSET: Final = -1
 """An axis without a choice in an activation."""
@@ -208,6 +208,8 @@ def index(problem: Problem) -> Index:
                 if binding.deps:
                     errors.append(f"binding {at} is a weak element and has dependencies")
                 elements[binding.key].append(at)
+            case _:
+                assert_never(binding.kind)
     if errors:
         raise ValueError("\n".join(errors))
     return Index(

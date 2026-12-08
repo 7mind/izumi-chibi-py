@@ -25,6 +25,7 @@ import gzip
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import assert_never
 
 from izumi.distage._solver import Activation as SolverActivation
 from izumi.distage._solver import IssueKind, Solution, Status
@@ -68,6 +69,8 @@ def protocol(model: Model, activations: list[Activation]) -> str:
             case BindKind.SET_ELEMENT:
                 # every element has an implementation of its own
                 lines.append(f"SETEL {bind.id} {bind.id} {bind.key} {rest}")
+            case _:
+                assert_never(bind.kind)
     lines.append(f"ROOTS {_list_text(model.roots)}")
     lines.extend(
         f"ACT a{at} {activation_text(activation)}" for at, activation in enumerate(activations)

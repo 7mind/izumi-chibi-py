@@ -2,6 +2,7 @@
 
 import dataclasses
 import random
+from typing import cast
 
 import pytest
 
@@ -492,6 +493,12 @@ def test_compile_rejects_a_malformed_problem(malformed: Problem, complaint: str)
     compile(_base())  # the base problem is valid
     with pytest.raises(ValueError, match=complaint):
         compile(malformed)
+
+
+def test_compile_fails_on_a_binding_whose_kind_is_none_of_the_kinds() -> None:
+    forged = dataclasses.replace(_base(), bindings=(Binding(0, cast(Kind, 99), (), (), NONE),))
+    with pytest.raises(AssertionError):
+        compile(forged)
 
 
 def test_compile_names_every_defect_at_once() -> None:
