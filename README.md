@@ -1405,8 +1405,8 @@ explicit configuration axes.
 | The defects of 0.1.8 | The defects that the review of 0.1.8 reproduced, each as a regression test of the correct behaviour that is named after the identifier of the defect in the review (`test_a1_...`, `test_h2_...`): 61 test functions, counted with `grep -c "^def test_" tests/*/test_old_defects.py` | `tests/definition/test_old_defects.py`, `tests/planner/test_old_defects.py`, `tests/provision/test_old_defects.py`, `tests/roles/test_old_defects.py` |
 | Determinism | One module planned in processes with different hash seeds | `tests/planner/test_old_defects.py` |
 | Static types | Files of assignments that type-check only if the DSL infers what it should, under mypy for Python 3.12 and 3.14 and under pyright | `tests/**/typing_cases.py` |
-| Interpreters | The whole suite on Python 3.12, 3.13 and 3.14; a warning fails a test | `uv run python scripts.py matrix` |
-| The tests themselves | A fixed list of 462 single changes to the library, each of which the tests must notice | `uv run python scripts.py mutants` |
+| Interpreters | The whole suite on Python 3.12, 3.13 and 3.14: 1,198 tests pass on 3.12 and on 3.13 and 1,201 on 3.14, where fewer are skipped. A warning fails a test | `uv run python scripts.py matrix` |
+| The tests themselves | A fixed list of 602 single changes to the library, each of which the tests must notice | `uv run python scripts.py mutants` |
 | These documents | The 44 Python blocks of this file and of `docs/` are executed, and the outputs they show are compared | `tests/docs/` |
 
 The numbers of this table are constants of the tests named beside them, and
