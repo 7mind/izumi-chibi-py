@@ -89,26 +89,27 @@ def run_lint() -> int:
 
 
 def run_typecheck() -> int:
-    """Run mypy on the sources, the tests, the tools and the examples for the oldest and the
-    newest supported Python, and pyright on the sources.
+    """Run mypy on the sources, the tests, the tools and the examples, and pyright on the sources,
+    each for the oldest and for the newest supported Python.
 
     What a checker infers depends on the Python it targets: from 3.13 on, for example, a frozen
-    dataclass gets a __replace__ method that makes its type parameters invariant.
+    dataclass gets a __replace__ method that makes its type parameters invariant, and code behind
+    a check of sys.version_info is only analysed for the versions that take that branch. Without
+    an explicit version pyright targets the interpreter of the environment it runs in.
     """
-    oldest, newest = SUPPORTED_PYTHONS[0], SUPPORTED_PYTHONS[-1]
-    return run_all(
-        [
-            (
-                ["uv", "run", "mypy", "--python-version", oldest, *TYPECHECKED],
-                f"mypy for Python {oldest}",
-            ),
-            (
-                ["uv", "run", "mypy", "--python-version", newest, *TYPECHECKED],
-                f"mypy for Python {newest}",
-            ),
-            (["uv", "run", "pyright"], "pyright"),
-        ]
-    )
+    targets = (SUPPORTED_PYTHONS[0], SUPPORTED_PYTHONS[-1])
+    mypy = [
+        (
+            ["uv", "run", "mypy", "--python-version", version, *TYPECHECKED],
+            f"mypy for Python {version}",
+        )
+        for version in targets
+    ]
+    pyright = [
+        (["uv", "run", "pyright", "--pythonversion", version], f"pyright for Python {version}")
+        for version in targets
+    ]
+    return run_all(mypy + pyright)
 
 
 def unexpected_sdist_members(names: list[str]) -> list[str]:

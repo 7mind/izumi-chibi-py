@@ -69,7 +69,9 @@ if sys.version_info >= (3, 14):
     def _raw_annotations(owner: Callable[..., object]) -> dict[str, object]:
         try:
             # keeps what can be evaluated, with the names of enclosing scopes
-            return annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
+            return dict(
+                annotationlib.get_annotations(owner, format=annotationlib.Format.FORWARDREF)
+            )
         except Exception:
             # An annotation raises something else than a NameError when it is evaluated. Only
             # the source of each annotation tells them apart then, if that can be had.

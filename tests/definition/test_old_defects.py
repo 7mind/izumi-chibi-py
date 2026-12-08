@@ -6,6 +6,7 @@ annotations are written out where a case needs them.
 
 import dataclasses
 import enum
+import gc
 import sys
 import time
 import types
@@ -166,28 +167,49 @@ LONG_CHAIN = 4_000
 # Linear work grows by the ratio of the lengths (4); quadratic work by its square (16).
 # The old code was at 11 on this pair.
 LINEAR_BOUND = 8
-REPETITIONS = 3
+# Durations of a few milliseconds are disturbed by whatever else the machine and the interpreter
+# do, and a disturbance only ever adds. So each length is judged by the shortest of many
+# durations, taken in turns with the other length and without the garbage collector; and before
+# the work is called superlinear, further batches get the chance to find a shorter one.
+SAMPLES_IN_A_BATCH = 15
+BATCHES = 4
 
 
-def produce_time(length: int) -> float:
+def producing(length: int) -> Callable[[], float]:
+    """Plan a chain once; return what produces and closes it once and tells how long that took."""
     classes = chain(length)
     module = ModuleDef()
     for cls in classes:
         module.make(cls).using().type(cls)
     injector = Injector()
     plan = injector.plan(PlannerInput([module], Roots.target(classes[-1])))
-    best = float("inf")
-    for _ in range(REPETITIONS):
+
+    def produce_time() -> float:
         started = time.perf_counter()
         injector.produce(plan).close()
-        best = min(best, time.perf_counter() - started)
-    return best
+        return time.perf_counter() - started
+
+    return produce_time
 
 
 def test_b6_producing_is_linear_in_the_number_of_bindings() -> None:
-    short, long = produce_time(SHORT_CHAIN), produce_time(LONG_CHAIN)
-    assert long / short < LINEAR_BOUND, (
-        f"{SHORT_CHAIN} keys {short:.4f} s, {LONG_CHAIN} keys {long:.4f} s"
+    short, long = producing(SHORT_CHAIN), producing(LONG_CHAIN)
+    shortest_short = shortest_long = float("inf")
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(BATCHES):
+            for _ in range(SAMPLES_IN_A_BATCH):
+                shortest_short = min(shortest_short, short())
+                shortest_long = min(shortest_long, long())
+            if shortest_long / shortest_short < LINEAR_BOUND:
+                return
+    finally:
+        gc.enable()
+    raise AssertionError(
+        f"producing {LONG_CHAIN} keys takes {shortest_long / shortest_short:.1f} times as long as "
+        f"producing {SHORT_CHAIN} keys ({shortest_long:.4f} s against {shortest_short:.4f} s, the "
+        f"shortest of {BATCHES * SAMPLES_IN_A_BATCH} each); linear work stays below {LINEAR_BOUND}"
     )
 
 

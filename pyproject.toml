@@ -58,7 +58,10 @@ dev = [
     "mypy>=1.17.1",
     "pyright>=1.1.405",
     "ruff>=0.12.10",
-    "twine>=6.0.0",
+    # `twine check` validates the metadata with packaging; the Metadata-Version 2.5 that current
+    # hatchling writes needs these versions.
+    "twine>=7.0.0",
+    "packaging>=26.4",
     #
     "pytest>=8.4.1",
     "pytest-cov>=6.2.1",
