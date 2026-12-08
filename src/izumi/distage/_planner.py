@@ -476,7 +476,7 @@ class Translation:
                 while parent != NONE and solution.status[parent] is Status.DELEGATED:
                     child, parent = parent, solution.parent[parent]
                 if parent != NONE:
-                    bindings.extend(self._asking(solution, parent, child))
+                    bindings.extend(self._asking(solution, parent, child, required=True))
             case solver.IssueKind.CONFLICT:
                 kind = IssueKind.CONFLICTING_BINDINGS
             case solver.IssueKind.UNDETERMINED_ELEMENT | solver.IssueKind.UNDETERMINED_MUTATOR:
@@ -489,7 +489,7 @@ class Translation:
                 cycle = self._circle(found.cycle)
                 for at, key in enumerate(found.cycle):
                     following = found.cycle[(at + 1) % len(found.cycle)]
-                    bindings.extend(self._asking(solution, key, following))
+                    bindings.extend(self._asking(solution, key, following, required=False))
             case _:
                 assert_never(found.kind)
         return Issue(
@@ -507,14 +507,23 @@ class Translation:
         made = () if definition == NONE else (definition,)
         return (*made, *solution.mutators[key], *solution.members[key])
 
-    def _asking(self, solution: solver.Solution, key: int, needed: int) -> list[Binding]:
-        """The selected bindings of a key that ask for another key."""
+    def _asking(
+        self, solution: solver.Solution, key: int, needed: int, required: bool
+    ) -> list[Binding]:
+        """
+        The selected bindings of a key that ask for another key. With `required`, only those that
+        cannot do without it; otherwise also those that take it if it is there: an optional
+        dependency and a weak reference are edges of a cycle, and neither makes a key missing.
+        """
         bindings = self.compiled.problem.bindings
         return [
             self.slots[binding].binding
             for binding in self._selected(solution, key)
-            if bindings[binding].target == needed
-            or any(dep.key == needed for dep in bindings[binding].deps)
+            if (not required and bindings[binding].target == needed)
+            or any(
+                dep.key == needed and not (required and dep.optional)
+                for dep in bindings[binding].deps
+            )
         ]
 
     def _path(self, keys: Iterable[int]) -> tuple[DIKey[object], ...]:
