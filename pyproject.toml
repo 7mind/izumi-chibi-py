@@ -19,6 +19,9 @@ include = [
     "/LICENSE",
     "/pyproject.toml",
 ]
+exclude = [
+    "/docs/drafts",
+]
 
 [project]
 name = "chibi-izumi"
@@ -86,6 +89,14 @@ ignore = [
     "E501",  # line too long (handled by formatter)
 ]
 
+# A frozen dataclass with PEP 695 type parameters is inferred invariant from Python 3.13 on,
+# because dataclasses synthesise __replace__ there. The classes of these files are covariant by
+# design and say so with an explicit TypeVar, which UP046 would rewrite.
+[tool.ruff.lint.per-file-ignores]
+"src/izumi/distage/keys.py" = ["UP046"]
+"src/izumi/distage/functoid.py" = ["UP046"]
+"src/izumi/distage/lifecycle.py" = ["UP046"]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"
@@ -102,6 +113,9 @@ addopts = [
     "--strict-markers",
     "--tb=short",
 ]
+# A warning is a failure: a coroutine that nobody awaited and a resource that nobody released
+# arrive as warnings.
+filterwarnings = ["error"]
 
 [tool.mypy]
 python_version = "3.12"
