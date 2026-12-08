@@ -23,6 +23,7 @@ from izumi.distage.cli import (
     flag,
     parse,
 )
+from izumi.distage.cli.quote import quote
 
 
 def ep(
@@ -324,9 +325,7 @@ def test_options_are_read_from_parsed_arguments() -> None:
 def test_an_empty_short_name_is_no_short_name() -> None:
     declared = flag("plain", "doc", short="")
     assert declared.short is None
-    assert declared == ArgDef(
-        long="plain", short=None, doc="doc", takes_value=False, value_doc=None
-    )
+    assert declared == ArgDef(long="plain", short=None, doc="doc", value_doc=None)
     assert not declared.matches("")
     assert str(declared) == "-plain"
     assert flag("x", "doc", short=None) == flag("x", "doc")
@@ -405,11 +404,10 @@ def test_every_problem_of_a_declaration_is_reported() -> None:
     )
 
 
-def test_an_option_that_does_not_fit_its_value_doc_is_a_mistake() -> None:
-    with pytest.raises(ParserDefinitionError):
-        ArgDef(long="x", short=None, doc="", takes_value=True, value_doc=None)
-    with pytest.raises(ParserDefinitionError):
-        ArgDef(long="x", short=None, doc="", takes_value=False, value_doc="<v>")
+def test_an_option_takes_a_value_exactly_when_it_has_a_value_doc() -> None:
+    assert LISTEN.takes_value
+    assert not VERBOSE.takes_value
+    assert arg("x", "doc", "").takes_value
 
 
 def test_the_data_cannot_be_changed() -> None:
@@ -499,19 +497,38 @@ def test_check_reports_every_problem_in_go_s_words(
     assert str(caught.value) == "\n".join(problems)
 
 
-def test_check_quotes_values_as_go_does(options: ParserDef) -> None:
+def test_check_quotes_values(options: ParserDef) -> None:
     with pytest.raises(UsageError) as caught:
         options.check(
             parse(["-v", 'a"b\t\u00e9\u00a0\x7f']).global_parameters, free_args_allowed=False
         )
     assert caught.value.problems == (
-        'the flag -v, -verbose takes no value, but was given "a\\"b\\t\u00e9\\u00a0\\x7f"; '
+        'the flag -v, -verbose takes no value, but was given "a\\"b\\t\u00e9\u00a0\\x7f"; '
         'write free arguments after "--"',
     )
 
 
-def test_check_names_bytes_that_are_not_utf8_as_go_does(options: ParserDef) -> None:
+def test_check_names_bytes_that_are_not_utf8_by_their_value(options: ParserDef) -> None:
     undecodable = "\udc80x"  # what sys.argv holds for the bytes 0x80 0x78
     with pytest.raises(UsageError) as caught:
         options.check(parse([f"--{undecodable}=1"]).global_parameters, free_args_allowed=False)
     assert caught.value.problems == ('unknown option "\\x80x"',)
+
+
+def test_quote_does_not_depend_on_the_unicode_tables_of_the_interpreter() -> None:
+    # one expected string for every interpreter
+    assert quote("\u1c89") == '"\u1c89"'  # assigned since Unicode 16, so unassigned on 3.12
+    assert quote("\u0085") == '"\\u0085"'
+    assert quote("\u200b") == '"\u200b"'
+    assert quote("\udc80") == '"\\x80"'
+    assert quote('"\\') == '"\\"\\\\"'
+
+
+def test_quote_escapes_control_characters_and_lone_surrogates() -> None:
+    assert quote("\a\b\f\n\r\t\v") == '"\\a\\b\\f\\n\\r\\t\\v"'
+    assert quote("\x00\x1f\x7f") == '"\\x00\\x1f\\x7f"'
+    assert quote("\u0080\u009f") == '"\\u0080\\u009f"'
+    assert quote("\udcff") == '"\\xff"'
+    assert quote("\ud800\udc7f") == '"\\ud800\\udc7f"'
+    assert quote("plain \u00e9\U0001f600") == '"plain \u00e9\U0001f600"'
+    assert quote("") == '""'

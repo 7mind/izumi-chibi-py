@@ -3,7 +3,9 @@
 import re
 
 import pytest
-from clicorpus_support import (
+
+from izumi.distage import cli
+from tests.conformance.clicorpus.support import (
     CORPUS_SHA256,
     DOC_NAMES,
     Corpus,
@@ -12,8 +14,6 @@ from clicorpus_support import (
     doc_schemas,
     load,
 )
-
-from izumi.distage import cli
 
 EXPECTED_COMMAND_LINES = 34_425
 EXPECTED_SCHEMAS = 6

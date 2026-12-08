@@ -40,7 +40,7 @@ _VALUE_SEPARATOR: Final = "="
 class DuplicatedRolesError(CliError):
     """Roles that are named more than once on a command line.
 
-    `roles` are the names in question, sorted; `parsed` is the whole command line as parsed.
+    `roles` are the names in question, sorted by code point; `parsed` is the whole command line as parsed.
     """
 
     def __init__(self, roles: tuple[str, ...], parsed: RoleAppArgs) -> None:

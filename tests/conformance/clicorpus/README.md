@@ -10,7 +10,7 @@ generated questions:
   `options-no-doc`), as bytes in hex.
 
 `izumi.distage.cli` must give the recorded answer to every line, and its help must equal the
-recorded text byte for byte. `clicorpus_support.py` reads the file and renders answers in the canonical form;
+recorded text byte for byte. `support.py` reads the file and renders answers in the canonical form;
 `test_clicorpus.py` replays them.
 
 The file was recorded by the sibling project Gore (<https://github.com/7mind/gore>, commit
@@ -21,5 +21,5 @@ SHA-256 of the file: `6282c2c9104988ed92373329cc49491ebcd23e33a97c7100afa63d02aa
 (`test_clicorpus.py` asserts it).
 
 The file is recorded again in Gore, which holds the generator and the Scala driver; it is not
-recorded here. A new recording replaces the file together with the digest in `clicorpus_support.py` and in
+recorded here. A new recording replaces the file together with the digest in `support.py` and in
 this README.

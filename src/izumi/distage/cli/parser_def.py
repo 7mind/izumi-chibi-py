@@ -7,7 +7,7 @@ from typing import ClassVar, Self
 from izumi.distage.cli.arg_def import ArgDef
 from izumi.distage.cli.args import EntrypointArgs
 from izumi.distage.cli.errors import ParserDefinitionError, UsageError
-from izumi.distage.cli.quote import go_quote
+from izumi.distage.cli.quote import quote
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -40,7 +40,7 @@ class ParserDef:
             for other in args[:i]:
                 for name in (new.long, new.short):
                     if name is not None and other.matches(name):
-                        problems.append(f"the option name {go_quote(name)} is declared twice")
+                        problems.append(f"the option name {quote(name)} is declared twice")
         if problems:
             raise ParserDefinitionError(tuple(problems))
         object.__setattr__(self, "_args", args)
@@ -71,16 +71,16 @@ class ParserDef:
         for f in args.flags:
             found = self.find(f.name)
             if found is None:
-                problems.append(f"unknown option {go_quote(f.name)}")
+                problems.append(f"unknown option {quote(f.name)}")
             elif found.takes_value:
                 problems.append(f"the option {found} needs a value")
         for v in args.values:
             found = self.find(v.name)
             if found is None:
-                problems.append(f"unknown option {go_quote(v.name)}")
+                problems.append(f"unknown option {quote(v.name)}")
             elif not found.takes_value:
                 problems.append(
-                    f"the flag {found} takes no value, but was given {go_quote(v.value)}; "
+                    f"the flag {found} takes no value, but was given {quote(v.value)}; "
                     'write free arguments after "--"'
                 )
         if args.free_args and not free_args_allowed:
